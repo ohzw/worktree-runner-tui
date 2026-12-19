@@ -300,4 +300,23 @@ describe('createRuntimeStateActions', () => {
 		expect(model.activeBranch).toBe('main');
 		expect(model.status).toEqual({kind: 'running', message: 'started main'});
 	});
+
+	it('disambiguates detached HEAD log files per worktree path', async () => {
+		const startCalls: string[] = [];
+		const {adapter} = makeAdapter({
+			readWorktreeBranch: vi.fn(async () => '(detached)'),
+			startCommand: vi.fn(async input => {
+				startCalls.push(input.logFileBase);
+				return {pid: 222, pgid: 222, logPath: `${input.logsDir}/${input.logFileBase}.log`};
+			}),
+		});
+		const actions = createRuntimeStateActions({config, paths, adapter});
+
+		await actions.start('/repo/.worktree/a');
+		await actions.start('/repo/.worktree/b');
+
+		expect(startCalls).toHaveLength(2);
+		expect(startCalls[0]).not.toBe(startCalls[1]);
+		expect(startCalls[0]).toMatch(/^detached-[0-9a-f]{8}$/u);
+	});
 });

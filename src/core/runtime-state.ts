@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import type {ToolConfig} from './config.js';
 import type {AppActions, AppLogEntry, AppLogRefresh, AppModel, AppStatus} from './runtime.js';
@@ -40,8 +41,17 @@ export interface RuntimeStateOptions {
 	workspaceRoot?: string;
 	adapter: RuntimeStateAdapter;
 }
-function toLogFileBase(branch: string): string {
-	return branch.replace(/[\\/]/g, '-');
+function toLogFileBase(branch: string, worktreePath: string): string {
+	const sanitized = branch
+		.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+		.replace(/\.{2,}/g, '-')
+		.replace(/^\.+/, '');
+	if (branch.startsWith('(') || sanitized.length === 0) {
+		const hash = createHash('sha256').update(worktreePath).digest('hex').slice(0, 8);
+		const prefix = sanitized.replace(/[^A-Za-z0-9._-]/g, '') || 'worktree';
+		return `${prefix}-${hash}`;
+	}
+	return sanitized;
 }
 
 export function createRuntimeStateActions({config, paths, getConfig, getPaths, workspaceRoot, adapter}: RuntimeStateOptions): AppActions {
@@ -102,7 +112,7 @@ export function createRuntimeStateActions({config, paths, getConfig, getPaths, w
 		}
 
 		const branch = await adapter.readWorktreeBranch(worktreePath);
-		const logFileBase = `${toLogFileBase(branch)}.setup`;
+		const logFileBase = `${toLogFileBase(branch, worktreePath)}.setup`;
 		const setupLogPath = path.join(activePaths.logsDir, `${logFileBase}.log`);
 		for (let index = 0; index < setupCommands.length; index += 1) {
 			const setupCommand = setupCommands[index];
@@ -162,7 +172,7 @@ export function createRuntimeStateActions({config, paths, getConfig, getPaths, w
 			command: activeConfig.command,
 			cwd: worktreePath,
 			logsDir: activePaths.logsDir,
-			logFileBase: toLogFileBase(branch),
+			logFileBase: toLogFileBase(branch, worktreePath),
 		});
 		await adapter.writeSession({
 			namespace: activeConfig.namespace,
