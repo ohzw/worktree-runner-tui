@@ -1607,3 +1607,54 @@ it('debounces repeated enter presses after a fast start finishes', async () => {
 	}
 });
 
+it('blocks concurrent user actions while another async action is in flight', async () => {
+	const model = createModel({
+		rows: [{path: '/repo/.worktree/feat-a', shortPath: '.worktree/feat-a', branch: 'feat/a', tags: []}],
+		activePath: null,
+		activeBranch: null,
+		setupAvailable: true,
+	});
+	const deferredStart = createDeferred<AppModel>();
+	const start = vi.fn(async () => deferredStart.promise);
+	const stop = vi.fn(async () => model);
+	const refresh = vi.fn(async () => model);
+	const openEditor = vi.fn(async () => model);
+	const {stdin} = render(
+		<App
+			initialModel={model}
+			actions={{...makeFakeActions(model), start, stop, refresh, openEditor}}
+			windowSizeOverride={{columns: 120, rows: 30}}
+		/>,
+	);
+
+	stdin.write('\r');
+	await waitForInput();
+	stdin.write('s');
+	stdin.write('r');
+	stdin.write('e');
+	await waitForInput();
+
+	expect(start).toHaveBeenCalledTimes(1);
+	expect(stop).not.toHaveBeenCalled();
+	expect(refresh).not.toHaveBeenCalled();
+	expect(openEditor).not.toHaveBeenCalled();
+
+	deferredStart.resolve({...model, activePath: '/repo/.worktree/feat-a', activeBranch: 'feat/a', status: {kind: 'running', message: 'started feat/a'}});
+	await waitForInput();
+});
+
+it('refuses to arm deletion for the main worktree', async () => {
+	const model = createModel();
+	const deleteWorktree = vi.fn(async () => model);
+	const {lastFrame, stdin} = render(
+		<App initialModel={model} actions={{...makeFakeActions(model), deleteWorktree}} windowSizeOverride={{columns: 120, rows: 30}} />,
+	);
+
+	stdin.write('d');
+	await waitForInput();
+
+	expect(lastFrame()).toContain('cannot delete the main worktree');
+	expect(lastFrame()).not.toContain('Delete develop?');
+	expect(deleteWorktree).not.toHaveBeenCalled();
+});
+

@@ -9,7 +9,7 @@ import {FloatingLogWindow} from './components/FloatingLogWindow.js';
 import {LogPanel, buildLogLines} from './components/LogPanel.js';
 import {WorktreeList} from './components/WorktreeList.js';
 import type {AppActions, AppLogEntry, AppLogRefresh, AppModel, AppRow, AppStatus, RowTag} from './core/runtime.js';
-import {clampSelectionIndex, decideEnterInteraction, decideSetupInteraction, getNextSelectedPath, getSelectedIndex, wrapSelectionIndex} from './core/tui-interaction.js';
+import {clampSelectionIndex, decideEnterInteraction, decideSetupInteraction, getNextSelectedPath, getSelectedIndex, shouldApplyAsyncResult, wrapSelectionIndex} from './core/tui-interaction.js';
 import {sanitizeInlineText} from './core/worktree-projection.js';
 
 export interface ShellDimensions {
@@ -360,7 +360,12 @@ function AppShellContent({
 			logRefreshInFlightRef.current = true;
 			void actions.refreshLogs()
 				.then(refresh => {
-					if (generation !== actionGenerationRef.current || userActionInFlightRef.current) {
+					if (!shouldApplyAsyncResult({
+						generation,
+						currentGeneration: actionGenerationRef.current,
+						userActionInFlight: userActionInFlightRef.current,
+						blocksInput: false,
+					})) {
 						return;
 					}
 
@@ -375,8 +380,7 @@ function AppShellContent({
 		return () => {
 			clearInterval(logRefreshInterval);
 		};
-	}, [actions, model.activePath, model.status.kind, model.status.message]);
-
+	}, [actions, model.activePath, model.status.kind]);
 	useEffect(() => {
 		if (confirmationOpen && !model.rows.some(row => row.path === pendingDelete.path)) {
 			setPendingDelete(null);
@@ -433,22 +437,33 @@ function AppShellContent({
 	}
 
 
-	async function apply(action: () => Promise<AppModel>) {
+	async function apply(action: () => Promise<AppModel>): Promise<void> {
+		if (userActionInFlightRef.current) {
+			return;
+		}
 		invalidateStaleLogRefreshes();
+		const generation = actionGenerationRef.current;
 		userActionInFlightRef.current = true;
 
 		try {
-			setModel(await action());
+			const nextModel = await action();
+			if (generation === actionGenerationRef.current) {
+				setModel(nextModel);
+			}
 		} catch (error) {
-			setModel(current => ({
-				...current,
-				status: {
-					kind: 'error',
-					message: error instanceof Error ? error.message : String(error),
-				},
-			}));
+			if (generation === actionGenerationRef.current) {
+				setModel(current => ({
+					...current,
+					status: {
+						kind: 'error',
+						message: error instanceof Error ? error.message : String(error),
+					},
+				}));
+			}
 		} finally {
-			userActionInFlightRef.current = false;
+			if (generation === actionGenerationRef.current) {
+				userActionInFlightRef.current = false;
+			}
 		}
 	}
 	function shouldAcceptStartRequest(path: string): boolean {
@@ -535,6 +550,9 @@ function AppShellContent({
 				return;
 			}
 			if (input === 'd' || input === 'y') {
+				if (userActionInFlightRef.current) {
+					return;
+				}
 				const {path: worktreePath} = pendingDelete;
 				setPendingDelete(null);
 				clearTransientAlert();
@@ -630,12 +648,18 @@ function AppShellContent({
 			return;
 		}
 		if (input === 's') {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			setModel(current => ({...current, status: {kind: 'stopping', message: 'Stopping active session...'}}));
 			clearTransientAlert();
 			void apply(() => actions.stop());
 			return;
 		}
 		if (input === 'i') {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			const decision = decideSetupInteraction(selected, model.setupAvailable);
 			if (decision.kind === 'ignore') {
 				return;
@@ -646,21 +670,38 @@ function AppShellContent({
 			return;
 		}
 		if (input === 'e' && selected && model.editorAvailable) {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			clearTransientAlert();
 			void apply(() => actions.openEditor(selected.path));
 			return;
 		}
 		if (input === 'o' && selected) {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			clearTransientAlert();
 			void apply(() => actions.openPullRequest(selected.path));
 			return;
 		}
 		if (input === 'd' && selected) {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			clearTransientAlert();
+			if (selected.tags.includes('main')) {
+				invalidateStaleLogRefreshes();
+				setModel(current => ({...current, status: {kind: 'idle', message: 'cannot delete the main worktree'}}));
+				return;
+			}
 			setPendingDelete({path: selected.path, branch: selected.branch});
 			return;
 		}
 		if (input === 'r') {
+			if (userActionInFlightRef.current) {
+				return;
+			}
 			clearTransientAlert();
 			void apply(() => actions.refresh());
 		}
