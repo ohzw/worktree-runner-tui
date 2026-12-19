@@ -229,6 +229,50 @@ describe('runCommandToLog', () => {
 		expect(existsSync(outsideDestination)).toBe(false);
 	});
 
+	it('does not create outside directories when rejecting traversal destinations', async () => {
+		const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'wctui-command-copy-root-'));
+		const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'wctui-command-copy-worktree-'));
+		const outsideDir = path.join(tmpdir(), `wctui-traversal-dir-${Date.now()}`);
+		writeFileSync(path.join(workspaceRoot, '.env.example'), 'SAFE=true\n');
+
+		await expect(runCommandToLog({
+			command: ['copy-root-file', '.env.example', path.join(outsideDir, 'nested', '.env')],
+			cwd: worktreeRoot,
+			logsDir: path.join(worktreeRoot, 'logs'),
+			logFileBase: 'traversal.setup',
+			workspaceRoot,
+		})).rejects.toThrow('destination must stay under');
+		expect(existsSync(outsideDir)).toBe(false);
+	});
+
+	it('rejects overwriting an existing symlink destination and allows double-dot-prefixed filenames', async () => {
+		const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'wctui-command-copy-root-'));
+		const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'wctui-command-copy-worktree-'));
+		const outsideRoot = mkdtempSync(path.join(tmpdir(), 'wctui-command-copy-outside-'));
+		const outsideTarget = path.join(outsideRoot, 'target.env');
+		writeFileSync(outsideTarget, 'ORIGINAL=true\n');
+		writeFileSync(path.join(workspaceRoot, '..env'), 'DOTDOT=true\n');
+		symlinkSync(outsideTarget, path.join(worktreeRoot, '.env'));
+
+		await expect(runCommandToLog({
+			command: ['copy-root-file', '..env', '.env'],
+			cwd: worktreeRoot,
+			logsDir: path.join(worktreeRoot, 'logs'),
+			logFileBase: 'symlink-dest.setup',
+			workspaceRoot,
+		})).rejects.toThrow('destination must not be a symlink');
+		expect(readFileSync(outsideTarget, 'utf8')).toBe('ORIGINAL=true\n');
+
+		await runCommandToLog({
+			command: ['copy-root-file', '..env', '..env'],
+			cwd: worktreeRoot,
+			logsDir: path.join(worktreeRoot, 'logs'),
+			logFileBase: 'dotdot.setup',
+			workspaceRoot,
+		});
+		expect(readFileSync(path.join(worktreeRoot, '..env'), 'utf8')).toBe('DOTDOT=true\n');
+	});
+
 	it('rejects with the exit code and log path when the command fails', async () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'wctui-command-fail-'));
 

@@ -1,4 +1,4 @@
-import {appendFileSync, closeSync, copyFileSync, mkdirSync, openSync, realpathSync} from 'node:fs';
+import {appendFileSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, realpathSync} from 'node:fs';
 import {spawn, type ChildProcess} from 'node:child_process';
 import path from 'node:path';
 
@@ -17,7 +17,10 @@ function writeLogLine(logPath: string, text: string): void {
 
 function isContainedPath(root: string, target: string, allowEqual: boolean): boolean {
 	const relativePath = path.relative(root, target);
-	return (allowEqual && relativePath === '') || (relativePath !== '' && !relativePath.startsWith('..') && !path.isAbsolute(relativePath));
+	if (relativePath === '') {
+		return allowEqual;
+	}
+	return relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
 }
 
 function resolveSourcePath(root: string, inputPath: string): string {
@@ -33,19 +36,54 @@ function resolveSourcePath(root: string, inputPath: string): string {
 	return realSource;
 }
 
+function assertExistingAncestorContained(realRoot: string, targetDir: string): void {
+	let current = targetDir;
+	while (true) {
+		try {
+			const realCurrent = realpathSync(current);
+			if (!isContainedPath(realRoot, realCurrent, true)) {
+				throw new Error(`destination must stay under ${realRoot}`);
+			}
+			return;
+		} catch (error) {
+			if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+				const parent = path.dirname(current);
+				if (parent === current) {
+					throw new Error(`destination must stay under ${realRoot}`);
+				}
+				current = parent;
+				continue;
+			}
+			throw error;
+		}
+	}
+}
+
 function resolveDestinationPath(root: string, inputPath: string): string {
 	const realRoot = realpathSync(root);
 	const destination = path.resolve(realRoot, inputPath);
 	const basename = path.basename(destination);
-	if (basename === '' || basename === '.' || basename === '..') {
+	if (basename === '' || basename === '.' || basename === '..' || !isContainedPath(realRoot, destination, false)) {
 		throw new Error(`destination must stay under ${realRoot}`);
 	}
-	mkdirSync(path.dirname(destination), {recursive: true});
-	const realParent = realpathSync(path.dirname(destination));
+	const parentDir = path.dirname(destination);
+	assertExistingAncestorContained(realRoot, parentDir);
+	mkdirSync(parentDir, {recursive: true});
+	const realParent = realpathSync(parentDir);
 	if (!isContainedPath(realRoot, realParent, true)) {
 		throw new Error(`destination must stay under ${realRoot}`);
 	}
-	return path.join(realParent, basename);
+	const resolvedDestination = path.join(realParent, basename);
+	try {
+		if (lstatSync(resolvedDestination).isSymbolicLink()) {
+			throw new Error(`destination must not be a symlink: ${resolvedDestination}`);
+		}
+	} catch (error) {
+		if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) {
+			throw error;
+		}
+	}
+	return resolvedDestination;
 }
 
 function runBuiltInCommand(input: {command: string[]; cwd: string; logPath: string; workspaceRoot: string | undefined; errorLabel: string}): boolean {
