@@ -1,4 +1,5 @@
-import {mkdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
+import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 export interface SessionRecord {
@@ -11,8 +12,8 @@ export interface SessionRecord {
 	ports?: number[];
 	logPath: string;
 	startedAt: string;
+	processStartedAt?: string;
 }
-
 function isSafeProcessId(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value > 1;
 }
@@ -31,8 +32,8 @@ interface ReadSessionRecord {
 	ports: number[];
 	logPath: string;
 	startedAt: string;
+	processStartedAt?: string;
 }
-
 function normalizeSessionRecordPorts(port: unknown, ports: unknown): number[] | null {
 	if (ports !== undefined) {
 		if (!Array.isArray(ports) || !ports.every(isSafePort)) {
@@ -63,7 +64,8 @@ function parseSessionRecord(value: unknown): ReadSessionRecord | null {
 		!validPrimaryPort ||
 		parsedPorts === null ||
 		typeof record.logPath !== 'string' ||
-		typeof record.startedAt !== 'string'
+		typeof record.startedAt !== 'string' ||
+		(record.processStartedAt !== undefined && typeof record.processStartedAt !== 'string')
 	) {
 		return null;
 	}
@@ -100,7 +102,7 @@ async function readSessionFile(sessionFile: string): Promise<string | null> {
 
 export async function readSessionRecord(
 	paths: Pick<SessionPaths, 'sessionFile'>,
-	{isSessionAlive}: {isSessionAlive: (pgid: number) => Promise<boolean>},
+	{isSessionAlive}: {isSessionAlive: (pgid: number, record?: SessionRecord) => Promise<boolean>},
 ): Promise<SessionRecord | null> {
 	try {
 		const source = await readSessionFile(paths.sessionFile);
@@ -112,7 +114,7 @@ export async function readSessionRecord(
 			await rm(paths.sessionFile, {force: true});
 			return null;
 		}
-		if (!(await isSessionAlive(parsed.pgid))) {
+		if (!(await isSessionAlive(parsed.pgid, parsed))) {
 			await rm(paths.sessionFile, {force: true});
 			return null;
 		}
@@ -127,17 +129,22 @@ export async function writeSessionRecord(
 	record: SessionRecord,
 ): Promise<void> {
 	await mkdir(paths.baseDir, {recursive: true});
-	await writeFile(
-		paths.sessionFile,
-		JSON.stringify(
-			{
-				...record,
-				ports: record.ports ?? [record.port],
-			},
-			null,
-			2,
-		),
+	const tmpFile = `${paths.sessionFile}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+	const payload = JSON.stringify(
+		{
+			...record,
+			ports: record.ports ?? (record.port > 0 ? [record.port] : []),
+		},
+		null,
+		2,
 	);
+	try {
+		await writeFile(tmpFile, payload, 'utf8');
+		await rename(tmpFile, paths.sessionFile);
+	} catch (error) {
+		await rm(tmpFile, {force: true}).catch(() => {});
+		throw error;
+	}
 }
 
 

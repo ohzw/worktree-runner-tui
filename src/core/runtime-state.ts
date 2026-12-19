@@ -7,8 +7,8 @@ export interface StartedCommand {
 	pid: number;
 	pgid: number;
 	logPath: string;
+	processStartedAt?: string;
 }
-
 export interface RuntimeStateAdapter {
 	refresh: () => Promise<AppModel>;
 	readActive: () => Promise<SessionRecord | null>;
@@ -174,6 +174,7 @@ export function createRuntimeStateActions({config, paths, getConfig, getPaths, w
 			ports: activeConfig.ports,
 			logPath: started.logPath,
 			startedAt: adapter.nowIso(),
+			...(started.processStartedAt !== undefined ? {processStartedAt: started.processStartedAt} : {}),
 		});
 
 		const model = await adapter.refresh();

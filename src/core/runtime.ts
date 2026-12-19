@@ -10,7 +10,7 @@ import {getInvalidReason} from './validation.js';
 import {getSessionPaths, readSessionRecord, writeSessionRecord, clearSessionRecord, type SessionRecord} from './session-store.js';
 import {runCommandToLog, startDetachedCommand} from './command-runner.js';
 import {stopSessionWithFallback} from './process-control.js';
-import {isProcessGroupAlive, killProcessGroup, killPortOwner, killOrphans} from './posix-process.js';
+import {isProcessGroupAlive, isRecordedSessionAlive, killProcessGroup, killPortOwner, killOrphans, readProcessStartTime} from './posix-process.js';
 import {createRuntimeStateActions} from './runtime-state.js';
 
 const execFileAsync = promisify(execFile);
@@ -228,7 +228,9 @@ export async function buildInitialModel(cwd: string): Promise<AppModel> {
 	const {workspaceRoot, mainWorktreePath, gitCommonDir} = await resolveRepoContext(cwd);
 	const config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
 	const paths = getSessionPaths(gitCommonDir, config.namespace);
-	const active = await readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive});
+	const active = await readSessionRecord(paths, {
+		isSessionAlive: (pgid, record) => isRecordedSessionAlive(pgid, {pid: record?.pid, expectedStartTime: record?.processStartedAt}),
+	});
 	return {
 		repoName: path.basename(mainWorktreePath),
 		namespace: config.namespace,
@@ -261,7 +263,9 @@ export async function buildActions(cwd: string): Promise<AppActions> {
 				await reloadConfig();
 				return buildInitialModel(cwd);
 			},
-			readActive: async () => readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive}),
+			readActive: async () => readSessionRecord(paths, {
+				isSessionAlive: (pgid, record) => isRecordedSessionAlive(pgid, {pid: record?.pid, expectedStartTime: record?.processStartedAt}),
+			}),
 			readLogs: async logPath => readLogs(paths.logsDir, logPath),
 			readWorktreeBranch: async worktreePath => {
 				const selected = await readSelectedWorktree(workspaceRoot, mainWorktreePath, worktreePath);
@@ -272,7 +276,11 @@ export async function buildActions(cwd: string): Promise<AppActions> {
 			},
 			getInvalidReason: async worktreePath => getInvalidReason(worktreePath, config.requiredFiles),
 			runSetup: async input => runCommandToLog({...input, workspaceRoot: mainWorktreePath}),
-			startCommand: startDetachedCommand,
+			startCommand: async input => {
+				const started = await startDetachedCommand(input);
+				const processStartedAt = await readProcessStartTime(started.pid);
+				return processStartedAt === null ? started : {...started, processStartedAt};
+			},
 			stopSession: async active => stopRecordedSession(active.pgid, sessionCleanupPorts(active, config.ports), config.orphanMatchers),
 			clearSession: async () => clearSessionRecord(paths),
 			writeSession: async record => writeSessionRecord(paths, record),
@@ -310,7 +318,9 @@ export async function buildActions(cwd: string): Promise<AppActions> {
 				if (selected.isMain) {
 					return {kind: 'idle', message: 'cannot delete the main worktree'};
 				}
-				const active = await readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive});
+				const active = await readSessionRecord(paths, {
+					isSessionAlive: (pgid, record) => isRecordedSessionAlive(pgid, {pid: record?.pid, expectedStartTime: record?.processStartedAt}),
+				});
 				if (active?.worktreePath === worktreePath) {
 					await stopRecordedSession(active.pgid, sessionCleanupPorts(active, config.ports), config.orphanMatchers);
 					await clearSessionRecord(paths);
