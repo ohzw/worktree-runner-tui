@@ -53,7 +53,7 @@ export function parseWorktreeListPorcelain(input: string, mainWorktreePath: stri
 }
 
 
-export function sortWorktrees(rows: WorktreeRow[], _activePath: string | null): WorktreeRow[] {
+export function sortWorktrees(rows: WorktreeRow[]): WorktreeRow[] {
 	return [...rows].sort((left, right) => {
 		if (left.isMain !== right.isMain) {
 			return left.isMain ? -1 : 1;

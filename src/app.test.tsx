@@ -1,6 +1,6 @@
 import {render} from 'ink-testing-library';
 import {expect, it, vi} from 'vitest';
-import {App, getModelAfterLogRefresh, getMouseWheelDelta, getShellDimensions, shouldStackPanes, shouldUseCompactLayout, shouldUseMinimalLayout} from './app.js';
+import {App, getModelAfterLogRefresh, getMouseWheelDelta, getShellDimensions, shouldStackPanes, shouldUseMinimalLayout} from './app.js';
 import type {AppActions, AppLogRefresh, AppModel, RowTag} from './core/runtime.js';
 import {APP_RENDER_OPTIONS} from './render-options.js';
 
@@ -162,12 +162,6 @@ it('switches to stacked and minimal layouts at the expected breakpoints', () => 
 	expect(shouldUseMinimalLayout(8, 4)).toBe(true);
 	expect(shouldUseMinimalLayout(30, 8)).toBe(true);
 	expect(shouldUseMinimalLayout(30, 12)).toBe(false);
-	expect(shouldUseCompactLayout(30, 8, 1)).toBe(false);
-	expect(shouldUseCompactLayout(50, 16, 10)).toBe(false);
-	expect(shouldUseCompactLayout(72, 20, 10)).toBe(false);
-	expect(shouldUseCompactLayout(90, 22, 3)).toBe(false);
-	expect(shouldUseCompactLayout(30, 30, 1)).toBe(false);
-	expect(shouldUseCompactLayout(120, 30, 3)).toBe(false);
 	expect(shouldStackPanes(90, 22, 3)).toBe(false);
 	expect(shouldStackPanes(90, 23, 3)).toBe(true);
 	expect(shouldStackPanes(90, 24, 3)).toBe(true);
@@ -675,7 +669,7 @@ it('scrolls selection details with SGR mouse wheel in tall split layout', async 
 			path: '/repo/.worktree/feat-a',
 			shortPath: '.worktree/feat-a',
 			branch: 'feat/a',
-			tags: ['active', 'main', 'external', 'legacy'],
+			tags: ['active', 'main', 'external', 'invalid'],
 			headSha: '46af3f1c',
 			upstream: {branch: 'origin/develop', ahead: 4, behind: 24},
 			workingTree: {staged: 1, unstaged: 2, untracked: 3, conflicts: 0},

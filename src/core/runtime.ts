@@ -20,7 +20,7 @@ const METADATA_CONCURRENCY = 4;
 const PR_CACHE_TTL_MS = 30_000;
 
 type PullRequestCache = Map<string, {info: PullRequestInfo; expiresAt: number}>;
-export type RowTag = 'main' | 'active' | 'invalid' | 'external' | 'legacy';
+export type RowTag = 'main' | 'active' | 'invalid' | 'external';
 
 export interface AppRow {
 	path: string;
@@ -197,7 +197,7 @@ async function buildRows(
 		readWorktrees(mainWorktreePath, mainWorktreePath),
 		readGitHubRepository(mainWorktreePath),
 	]);
-	const worktrees = sortWorktrees(rawWorktrees, activePath);
+	const worktrees = sortWorktrees(rawWorktrees);
 	return mapWithConcurrency(worktrees, METADATA_CONCURRENCY, async worktree => {
 		const [invalidReason, metadata] = await Promise.all([
 			getInvalidReason(worktree.path, requiredFiles),

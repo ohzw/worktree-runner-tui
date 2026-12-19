@@ -1,4 +1,4 @@
-import {Alert, Spinner} from '@inkjs/ui';
+import {Alert} from '@inkjs/ui';
 import {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {ActionPanel, getActionPanelLineCount} from './components/ActionPanel.js';
@@ -77,10 +77,6 @@ export function getShellDimensions(columns: number, rows: number): ShellDimensio
 	const listWidth = Math.min(42, desiredListWidth, maxListWidth);
 	const actionWidth = Math.max(1, bodyWidth - listWidth - 1);
 	return {rootWidth, rootHeight, bodyWidth, listWidth, actionWidth};
-}
-
-export function shouldUseCompactLayout(_columns: number, _rows: number, _worktreeCount = 0): boolean {
-	return false;
 }
 
 export function shouldUseMinimalLayout(columns: number, rows: number): boolean {
@@ -421,8 +417,7 @@ function AppShellContent({
 	const selected = visibleRows[selectedIndex];
 	const {rootWidth, rootHeight, bodyWidth, listWidth, actionWidth} = getShellDimensions(columns, rows);
 	const minimalLayout = shouldUseMinimalLayout(rootWidth, rootHeight);
-	const compactLayout = !minimalLayout && shouldUseCompactLayout(rootWidth, rootHeight, visibleRows.length);
-	const stackedLayout = !minimalLayout && !compactLayout && shouldStackPanes(rootWidth, rootHeight, visibleRows.length);
+	const stackedLayout = !minimalLayout && shouldStackPanes(rootWidth, rootHeight, visibleRows.length);
 	const compactDetailPane = !stackedLayout && rootHeight <= 30 && visibleRows.length > 1;
 	const showLogPanel = rootHeight >= 34;
 	const logPaneHeight = showLogPanel ? getLogPaneHeight(rootHeight) : 0;
@@ -980,7 +975,6 @@ function AppShellContent({
 	const safeActiveBranch = model.activeBranch === null ? '-' : sanitizeInlineText(model.activeBranch);
 	const safeSelectedBranch = selected === undefined ? '-' : sanitizeInlineText(selected.branch);
 	const safeVisibleStatusMessage = sanitizeInlineText(visibleStatus.message);
-	const safeModelStatusMessage = sanitizeInlineText(model.status.message);
 	const safeCompletedAlert = completedAlert === null ? null : sanitizeInlineText(completedAlert);
 
 	if (isLogOverlayOpen) {
@@ -1007,29 +1001,6 @@ function AppShellContent({
 						? <Text dimColor wrap="truncate-end">d/y confirm · Esc/n/q cancel</Text>
 						: <Text dimColor wrap="truncate-end">↑↓jk/↵{model.setupAvailable ? 'i' : ''}{model.editorAvailable ? 'e' : ''}odLq</Text>
 				) : null}
-			</Box>
-		);
-	}
-
-	if (compactLayout) {
-		return (
-			<Box width={rootWidth} height={rootHeight} flexDirection="column">
-				<Text bold color="green" wrap="truncate-end">
-					Active: {safeActiveBranch}
-				</Text>
-				<Text wrap="truncate-end">Selected: {safeSelectedBranch}</Text>
-				{safeCompletedAlert
-					? <Text color="green" wrap="truncate-end">✔ {safeCompletedAlert}</Text>
-					: model.status.kind === 'setting-up' || model.status.kind === 'starting' || model.status.kind === 'stopping' ? (
-						<Spinner label={`Status: ${model.status.kind} — ${safeModelStatusMessage}`} />
-					) : (
-						<Text wrap="truncate-end">Status: {visibleStatus.kind} — {safeVisibleStatusMessage}</Text>
-					)}
-				<Text dimColor wrap="truncate-end">
-					{confirmationOpen
-						? 'Keys: d/y confirm | Esc/n/q cancel'
-						: `Keys: ↑↓/jk g/G / Filter ↵${model.setupAvailable ? ' i' : ''}${model.editorAvailable ? ' e' : ''} o d L s r q · Resize terminal for split view`}
-				</Text>
 			</Box>
 		);
 	}

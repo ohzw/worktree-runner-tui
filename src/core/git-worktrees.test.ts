@@ -59,7 +59,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo' ? 3 : row.path === '/repo-other' ? 2 : 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo/.worktree/feat-a');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 
@@ -68,7 +68,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo/.worktree/feat-a' ? null : row.path === '/repo' ? 3 : 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo-other', '/repo/.worktree/feat-a']);
 	});
 
@@ -77,7 +77,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo' ? 1 : null,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 
@@ -86,7 +86,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 });
