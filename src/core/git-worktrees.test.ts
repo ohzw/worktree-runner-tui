@@ -34,6 +34,23 @@ describe('parseWorktreeListPorcelain', () => {
 		expect(rows[0]?.isMain).toBe(true);
 		expect(rows[2]?.isExternal).toBe(true);
 	});
+
+	it('skips bare and prunable worktree entries', () => {
+		const raw = `worktree /repo.git
+bare
+
+worktree /repo/.worktree/live
+HEAD aaa
+branch refs/heads/feat/live
+
+worktree /repo/.worktree/gone
+HEAD bbb
+branch refs/heads/feat/gone
+prunable gitdir file points to non-existent location
+`;
+		const rows = parseWorktreeListPorcelain(raw, '/repo');
+		expect(rows.map(row => row.path)).toEqual(['/repo/.worktree/live']);
+	});
 });
 
 describe('sortWorktrees', () => {

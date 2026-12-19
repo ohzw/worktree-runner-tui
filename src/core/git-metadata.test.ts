@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {resolveRepoContext} from './git-metadata.js';
+import {readBranchCreatedAtMs, resolveRepoContext} from './git-metadata.js';
 
 function initGitRepo(root: string): void {
 	execFileSync('git', ['init'], {cwd: root});
@@ -45,5 +45,18 @@ describe('resolveRepoContext', () => {
 			mainWorktreePath: root,
 			gitCommonDir: path.join(root, '.git'),
 		});
+	});
+});
+
+describe('readBranchCreatedAtMs', () => {
+	it('returns branch creation timestamp and null for detached pseudo-branch names', async () => {
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'wtr-git-meta-reflog-')));
+		initGitRepo(root);
+		const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+
+		const timestamp = await readBranchCreatedAtMs(root, branch);
+		expect(typeof timestamp).toBe('number');
+		expect(Number.isFinite(timestamp)).toBe(true);
+		await expect(readBranchCreatedAtMs(root, '(detached)')).resolves.toBeNull();
 	});
 });

@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export interface UpstreamInfo {
 	branch: string;
@@ -83,7 +84,7 @@ export function parseGitStatusSummary(output: string): GitStatusSummary {
 
 export async function readGitStatusSummary(cwd: string): Promise<GitStatusSummary> {
 	try {
-		const {stdout} = await execFileAsync('git', ['status', '--branch', '--porcelain=v2'], {cwd});
+		const {stdout} = await execFileAsync('git', ['status', '--branch', '--porcelain=v2'], {cwd, maxBuffer: GIT_MAX_BUFFER_BYTES});
 		return parseGitStatusSummary(stdout);
 	} catch {
 		return {upstreamUnavailable: true};
@@ -96,7 +97,10 @@ export async function readBranchCreatedAtMs(cwd: string, branch: string): Promis
 	}
 
 	try {
-		const {stdout} = await execFileAsync('git', ['reflog', 'show', '--format=%ct', `refs/heads/${branch}`], {cwd});
+		const {stdout} = await execFileAsync('git', ['reflog', 'show', '--format=%ct', `refs/heads/${branch}`, '--'], {
+			cwd,
+			maxBuffer: GIT_MAX_BUFFER_BYTES,
+		});
 		const trimmed = stdout.trim();
 		if (trimmed.length === 0) {
 			return null;
