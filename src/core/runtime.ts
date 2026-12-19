@@ -219,7 +219,7 @@ async function readSelectedWorktree(
 
 export async function buildInitialModel(cwd: string): Promise<AppModel> {
 	const {workspaceRoot, mainWorktreePath, gitCommonDir} = await resolveRepoContext(cwd);
-	const config = await loadToolConfig({repoRoot: workspaceRoot});
+	const config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
 	const paths = getSessionPaths(gitCommonDir, config.namespace);
 	const active = await readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive});
 	return {
@@ -237,12 +237,12 @@ export async function buildInitialModel(cwd: string): Promise<AppModel> {
 
 export async function buildActions(cwd: string): Promise<AppActions> {
 	const {workspaceRoot, gitCommonDir, mainWorktreePath} = await resolveRepoContext(cwd);
-	const config = await loadToolConfig({repoRoot: workspaceRoot});
+	const config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
 	const paths = getSessionPaths(gitCommonDir, config.namespace);
 	return createRuntimeStateActions({
 		config,
 		paths,
-		workspaceRoot,
+		workspaceRoot: mainWorktreePath,
 		adapter: {
 			refresh: async () => buildInitialModel(cwd),
 			readActive: async () => readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive}),
@@ -255,7 +255,7 @@ export async function buildActions(cwd: string): Promise<AppActions> {
 				return selected.branch;
 			},
 			getInvalidReason: async worktreePath => getInvalidReason(worktreePath, config.requiredFiles),
-			runSetup: async input => runCommandToLog({...input, workspaceRoot}),
+			runSetup: async input => runCommandToLog({...input, workspaceRoot: mainWorktreePath}),
 			startCommand: startDetachedCommand,
 			stopSession: async active => stopRecordedSession(active.pgid, sessionCleanupPorts(active, config.ports), config.orphanMatchers),
 			clearSession: async () => clearSessionRecord(paths),

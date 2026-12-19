@@ -1,3 +1,4 @@
+import {realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -117,13 +118,21 @@ export async function readHeadCommitInfo(cwd: string): Promise<HeadCommitInfo | 
 	}
 }
 
+async function resolveCanonicalPath(targetPath: string): Promise<string> {
+	try {
+		return await realpath(targetPath);
+	} catch {
+		return targetPath;
+	}
+}
+
 export async function resolveRepoContext(cwd: string): Promise<RepoContext> {
 	const [{stdout: workspaceRootRaw}, {stdout: gitCommonDirRaw}] = await Promise.all([
 		execFileAsync('git', ['rev-parse', '--show-toplevel'], {cwd}),
 		execFileAsync('git', ['rev-parse', '--git-common-dir'], {cwd}),
 	]);
-	const workspaceRoot = workspaceRootRaw.trim();
-	const gitCommonDir = path.resolve(workspaceRoot, gitCommonDirRaw.trim());
-	const mainWorktreePath = path.dirname(gitCommonDir);
+	const workspaceRoot = await resolveCanonicalPath(workspaceRootRaw.trim());
+	const gitCommonDir = await resolveCanonicalPath(path.resolve(cwd, gitCommonDirRaw.trim()));
+	const mainWorktreePath = path.basename(gitCommonDir) === '.git' ? path.dirname(gitCommonDir) : workspaceRoot;
 	return {workspaceRoot, mainWorktreePath, gitCommonDir};
 }

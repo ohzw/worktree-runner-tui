@@ -222,6 +222,10 @@ async function readConfigFile(configPath: string): Promise<string> {
 	return readFile(configPath, 'utf8');
 }
 
+function isMissingFileError(error: unknown): boolean {
+	return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
 async function readFirstConfig(repoRoot: string): Promise<string> {
 	let firstError: unknown;
 	for (const fileName of CONFIG_FILE_NAMES) {
@@ -234,8 +238,15 @@ async function readFirstConfig(repoRoot: string): Promise<string> {
 	throw firstError;
 }
 
-export async function loadToolConfig({repoRoot}: {repoRoot: string}): Promise<ToolConfig> {
-	return validateToolConfig(parseJsonc(await readFirstConfig(repoRoot)));
+export async function loadToolConfig({repoRoot, fallbackRepoRoot}: {repoRoot: string; fallbackRepoRoot?: string}): Promise<ToolConfig> {
+	try {
+		return validateToolConfig(parseJsonc(await readFirstConfig(repoRoot)));
+	} catch (error) {
+		if (fallbackRepoRoot && fallbackRepoRoot !== repoRoot && isMissingFileError(error)) {
+			return validateToolConfig(parseJsonc(await readFirstConfig(fallbackRepoRoot)));
+		}
+		throw error;
+	}
 }
 
 

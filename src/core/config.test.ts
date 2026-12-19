@@ -158,4 +158,16 @@ describe('loadToolConfig', () => {
 
 		await expect(loadToolConfig({repoRoot: root})).rejects.toThrow('config file is too large');
 	});
+
+	it('falls back to the main repository root when config is absent in a linked worktree', async () => {
+		const mainRoot = mkdtempSync(path.join(tmpdir(), 'wtr-config-main-'));
+		const linkedRoot = mkdtempSync(path.join(tmpdir(), 'wtr-config-linked-'));
+		writeFileSync(
+			path.join(mainRoot, CONFIG_FILE_NAME),
+			JSON.stringify({namespace: 'main-fallback', command: ['npm', 'run', 'dev'], ports: [3000]}),
+		);
+
+		const config = await loadToolConfig({repoRoot: linkedRoot, fallbackRepoRoot: mainRoot});
+		expect(config.namespace).toBe('main-fallback');
+	});
 });
