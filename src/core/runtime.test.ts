@@ -19,24 +19,20 @@ const TEST_MERGED_PR_RESPONSE = JSON.stringify([{
 	base: {ref: 'develop'},
 }]);
 
-function buildGhPullRequestArgs(branch: string, state: 'all' | 'open'): string {
-	return `api -X GET repos/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}/pulls -f state=${state} -f head=${TEST_GITHUB_OWNER}:${branch} -F per_page=1 --hostname github.com`;
+function buildGhPullRequestArgs(branch: string): string {
+	return `api -X GET repos/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}/pulls -f state=all -f head=${TEST_GITHUB_OWNER}:${branch} -F per_page=10 --hostname github.com`;
 }
 
 function writeMockGhBinary(
 	ghPath: string,
 	callsPath: string,
-	openArgs: string,
-	allArgs: string,
+	expectedArgs: string,
+	responseBody: string = TEST_MERGED_PR_RESPONSE,
 ): void {
 	writeFileSync(ghPath, `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(callsPath)}
-if [ "$*" = ${JSON.stringify(openArgs)} ]; then
-	printf '[]'
-	exit 0
-fi
-if [ "$*" = ${JSON.stringify(allArgs)} ]; then
-	printf ${JSON.stringify(TEST_MERGED_PR_RESPONSE)}
+if [ "$*" = ${JSON.stringify(expectedArgs)} ]; then
+	printf ${JSON.stringify(responseBody)}
 	exit 0
 fi
 exit 2
@@ -179,9 +175,8 @@ describe('pull request metadata', () => {
 		mkdirSync(binDir);
 		const callsPath = path.join(root, 'gh-calls.log');
 		const ghPath = path.join(binDir, 'gh');
-		const openArgs = buildGhPullRequestArgs(branch, 'open');
-		const allArgs = buildGhPullRequestArgs(branch, 'all');
-		writeMockGhBinary(ghPath, callsPath, openArgs, allArgs);
+		const allArgs = buildGhPullRequestArgs(branch);
+		writeMockGhBinary(ghPath, callsPath, allArgs);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
 
@@ -200,7 +195,7 @@ describe('pull request metadata', () => {
 			});
 			const calls = readFileSync(callsPath, 'utf8').trim().split('\n');
 			const callLog = calls.join('\n');
-			expect(calls).toEqual([openArgs, allArgs]);
+			expect(calls).toEqual([allArgs]);
 			expect(callLog).not.toContain('graphql');
 			expect(callLog).not.toContain('pr list');
 		} finally {
@@ -245,7 +240,7 @@ describe('buildActions worktree actions', () => {
 		mkdirSync(binDir);
 		const ghCallsPath = path.join(root, 'gh-calls.log');
 		const browserCallsPath = path.join(root, 'browser-calls.log');
-		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch, 'open'), buildGhPullRequestArgs(branch, 'all'));
+		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
 		writeMockBrowserBinary(path.join(binDir, 'open'), browserCallsPath);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
