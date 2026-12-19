@@ -172,7 +172,8 @@ async function stopRecordedSession(
 }
 
 function sessionCleanupPorts(active: SessionRecord, configuredPorts: number[]): number[] {
-	return [...new Set([...(active.ports ?? [active.port]), ...configuredPorts])];
+	const recordedPorts = active.ports ?? (active.port > 0 ? [active.port] : []);
+	return [...new Set([...recordedPorts, ...configuredPorts])].filter(port => port > 0);
 }
 async function launchDetachedCommand(command: string[], cwd: string): Promise<void> {
 	await new Promise<void>((resolve, reject) => {
@@ -243,14 +244,23 @@ export async function buildInitialModel(cwd: string): Promise<AppModel> {
 
 export async function buildActions(cwd: string): Promise<AppActions> {
 	const {workspaceRoot, gitCommonDir, mainWorktreePath} = await resolveRepoContext(cwd);
-	const config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
-	const paths = getSessionPaths(gitCommonDir, config.namespace);
+	let config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
+	let paths = getSessionPaths(gitCommonDir, config.namespace);
+	const reloadConfig = async () => {
+		config = await loadToolConfig({repoRoot: workspaceRoot, fallbackRepoRoot: mainWorktreePath});
+		paths = getSessionPaths(gitCommonDir, config.namespace);
+	};
 	return createRuntimeStateActions({
 		config,
 		paths,
+		getConfig: () => config,
+		getPaths: () => paths,
 		workspaceRoot: mainWorktreePath,
 		adapter: {
-			refresh: async () => buildInitialModel(cwd),
+			refresh: async () => {
+				await reloadConfig();
+				return buildInitialModel(cwd);
+			},
 			readActive: async () => readSessionRecord(paths, {isSessionAlive: isProcessGroupAlive}),
 			readLogs: async logPath => readLogs(paths.logsDir, logPath),
 			readWorktreeBranch: async worktreePath => {

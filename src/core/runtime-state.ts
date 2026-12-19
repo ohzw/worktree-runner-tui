@@ -35,6 +35,8 @@ export interface RuntimeStateAdapter {
 export interface RuntimeStateOptions {
 	config: ToolConfig;
 	paths: SessionPaths;
+	getConfig?: () => ToolConfig;
+	getPaths?: () => SessionPaths;
 	workspaceRoot?: string;
 	adapter: RuntimeStateAdapter;
 }
@@ -42,7 +44,9 @@ function toLogFileBase(branch: string): string {
 	return branch.replace(/[\\/]/g, '-');
 }
 
-export function createRuntimeStateActions({config, paths, workspaceRoot, adapter}: RuntimeStateOptions): AppActions {
+export function createRuntimeStateActions({config, paths, getConfig, getPaths, workspaceRoot, adapter}: RuntimeStateOptions): AppActions {
+	const currentConfig = () => getConfig?.() ?? config;
+	const currentPaths = () => getPaths?.() ?? paths;
 	const refreshLogs = async (): Promise<AppLogRefresh> => {
 		const active = await adapter.readActive();
 		return {
@@ -86,7 +90,9 @@ export function createRuntimeStateActions({config, paths, workspaceRoot, adapter
 	};
 
 	const setup = async (worktreePath: string): Promise<AppModel> => {
-		const setupCommands = config.setupCommand;
+		const activeConfig = currentConfig();
+		const activePaths = currentPaths();
+		const setupCommands = activeConfig.setupCommand;
 		if (setupCommands === undefined) {
 			const model = await adapter.refresh();
 			return {
@@ -97,7 +103,7 @@ export function createRuntimeStateActions({config, paths, workspaceRoot, adapter
 
 		const branch = await adapter.readWorktreeBranch(worktreePath);
 		const logFileBase = `${toLogFileBase(branch)}.setup`;
-		const setupLogPath = path.join(paths.logsDir, `${logFileBase}.log`);
+		const setupLogPath = path.join(activePaths.logsDir, `${logFileBase}.log`);
 		for (let index = 0; index < setupCommands.length; index += 1) {
 			const setupCommand = setupCommands[index];
 			if (setupCommand === undefined) {
@@ -113,7 +119,7 @@ export function createRuntimeStateActions({config, paths, workspaceRoot, adapter
 				await adapter.runSetup({
 					command: setupCommand,
 					cwd: worktreePath,
-					logsDir: paths.logsDir,
+					logsDir: activePaths.logsDir,
 					logFileBase,
 					workspaceRoot,
 				});
@@ -149,21 +155,23 @@ export function createRuntimeStateActions({config, paths, workspaceRoot, adapter
 			await adapter.clearSession();
 		}
 
+		const activeConfig = currentConfig();
+		const activePaths = currentPaths();
 		const branch = await adapter.readWorktreeBranch(worktreePath);
 		const started = await adapter.startCommand({
-			command: config.command,
+			command: activeConfig.command,
 			cwd: worktreePath,
-			logsDir: paths.logsDir,
+			logsDir: activePaths.logsDir,
 			logFileBase: toLogFileBase(branch),
 		});
 		await adapter.writeSession({
-			namespace: config.namespace,
+			namespace: activeConfig.namespace,
 			worktreePath,
 			branch,
 			pid: started.pid,
 			pgid: started.pgid,
-			port: config.port,
-			ports: config.ports,
+			port: activeConfig.port,
+			ports: activeConfig.ports,
 			logPath: started.logPath,
 			startedAt: adapter.nowIso(),
 		});

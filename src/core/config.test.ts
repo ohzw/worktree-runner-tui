@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {CONFIG_FILE_NAME, LEGACY_CONFIG_FILE_NAME, LEGACY_JSON_CONFIG_FILE_NAME} from './config.js';
+import {CONFIG_FILE_NAME, JSON_CONFIG_FILE_NAME, LEGACY_CONFIG_FILE_NAME, LEGACY_JSON_CONFIG_FILE_NAME, parseJsonc} from './config.js';
 import {loadToolConfig} from './config-lifecycle.js';
 
 describe('loadToolConfig', () => {
@@ -169,5 +169,24 @@ describe('loadToolConfig', () => {
 
 		const config = await loadToolConfig({repoRoot: linkedRoot, fallbackRepoRoot: mainRoot});
 		expect(config.namespace).toBe('main-fallback');
+	});
+
+	it('propagates non-ENOENT errors from secondary config filenames instead of masking them as missing', async () => {
+		const root = mkdtempSync(path.join(tmpdir(), 'wtr-config-secondary-large-'));
+		writeFileSync(
+			path.join(root, JSON_CONFIG_FILE_NAME),
+			JSON.stringify({
+				namespace: 'rojo-serve',
+				command: ['npm', 'run', 'serve'],
+				ports: [34872],
+				requiredFiles: ['x'.repeat(100000)],
+			}),
+		);
+
+		await expect(loadToolConfig({repoRoot: root})).rejects.toThrow('config file is too large');
+	});
+
+	it('rejects unterminated block comments in JSONC', () => {
+		expect(() => parseJsonc('{\n/* unterminated\n"namespace": "a"\n}')).toThrow('Unterminated block comment');
 	});
 });

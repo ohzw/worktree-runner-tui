@@ -115,12 +115,12 @@ function readPort(value: unknown, fieldName: string): number {
 	return value;
 }
 
-function readPorts(value: unknown): number[] {
+function readPorts(value: unknown): number[] | undefined {
 	if (value === undefined) {
-		return [];
+		return undefined;
 	}
-	if (!Array.isArray(value) || value.length === 0 || value.some(port => typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) {
-		throw new Error('ports must be a non-empty array of integers between 1 and 65535');
+	if (!Array.isArray(value) || value.some(port => typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) {
+		throw new Error('ports must be an array of integers between 1 and 65535');
 	}
 	return value;
 }
@@ -129,13 +129,11 @@ function uniquePorts(ports: number[]): number[] {
 	return [...new Set(ports)];
 }
 
-function mergeConfiguredPorts(legacyPort: number | undefined, configuredPorts: number[]): number[] {
-	const merged = configuredPorts.length > 0 ? configuredPorts : legacyPort === undefined ? [] : [legacyPort];
-	const resolved = uniquePorts(merged);
-	if (resolved.length === 0) {
-		throw new Error('port or ports must be configured');
+function mergeConfiguredPorts(legacyPort: number | undefined, configuredPorts: number[] | undefined): number[] {
+	if (configuredPorts !== undefined) {
+		return uniquePorts(configuredPorts);
 	}
-	return resolved;
+	return legacyPort === undefined ? [] : [legacyPort];
 }
 
 function readPortList(port: unknown, ports: unknown): number[] {
@@ -227,15 +225,18 @@ function isMissingFileError(error: unknown): boolean {
 }
 
 async function readFirstConfig(repoRoot: string): Promise<string> {
-	let firstError: unknown;
+	let firstMissingError: unknown;
 	for (const fileName of CONFIG_FILE_NAMES) {
 		try {
 			return await readConfigFile(path.join(repoRoot, fileName));
 		} catch (error) {
-			firstError ??= error;
+			if (!isMissingFileError(error)) {
+				throw error;
+			}
+			firstMissingError ??= error;
 		}
 	}
-	throw firstError;
+	throw firstMissingError;
 }
 
 export async function loadToolConfig({repoRoot, fallbackRepoRoot}: {repoRoot: string; fallbackRepoRoot?: string}): Promise<ToolConfig> {

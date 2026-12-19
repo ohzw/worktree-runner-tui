@@ -85,6 +85,9 @@ function stripJsoncComments(source: string): string {
 		}
 		result += current;
 	}
+	if (inBlockComment) {
+		throw new SyntaxError('Unterminated block comment in JSONC config');
+	}
 
 	return result;
 }

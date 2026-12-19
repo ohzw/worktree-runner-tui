@@ -107,17 +107,24 @@ describe('validateToolConfig', () => {
 		expect(() => validateToolConfig({...validConfig, orphanMatchers: ['vite --host']})).not.toThrow();
 	});
 
-	it('rejects invalid ports and requires at least one configured port', () => {
+	it('rejects invalid ports while allowing empty or omitted ports for portless commands', () => {
 		expect(() => validateToolConfig({...validConfig, port: 0})).toThrow(
 			'port must be an integer between 1 and 65535',
 		);
 		expect(() => validateToolConfig({...validConfig, port: 65_536})).toThrow(
 			'port must be an integer between 1 and 65535',
 		);
-		expect(() => validateToolConfig({...validConfig, ports: []})).toThrow(
-			'ports must be a non-empty array of integers between 1 and 65535',
+		expect(() => validateToolConfig({...validConfig, ports: [0]})).toThrow(
+			'ports must be an array of integers between 1 and 65535',
 		);
-		expect(() => validateToolConfig({...validConfig, port: undefined, ports: []})).toThrow('ports must be a non-empty array of integers between 1 and 65535');
+		expect(validateToolConfig({...validConfig, port: undefined, ports: []})).toMatchObject({
+			port: 0,
+			ports: [],
+		});
+		expect(validateToolConfig({...validConfig, port: undefined, ports: undefined})).toMatchObject({
+			port: 0,
+			ports: [],
+		});
 	});
 });
 

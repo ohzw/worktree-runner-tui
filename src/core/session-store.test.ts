@@ -109,4 +109,25 @@ describe('session-store', () => {
 		await expect(readSessionRecord(paths, {isSessionAlive: async () => true})).resolves.toBeNull();
 		expect(existsSync(paths.sessionFile)).toBe(false);
 	});
+
+	it('persists and reads portless session records with empty ports arrays', async () => {
+		const commonDir = mkdtempSync(path.join(tmpdir(), 'wtr-session-portless-'));
+		const paths = getSessionPaths(commonDir, 'worker');
+		await writeSessionRecord(paths, {
+			namespace: 'worker',
+			worktreePath: '/repo/.worktree/worker',
+			branch: 'worker',
+			pid: 456,
+			pgid: 456,
+			port: 0,
+			ports: [],
+			logPath: '/tmp/worker.log',
+			startedAt: '2026-06-03T00:00:00.000Z',
+		});
+
+		await expect(readSessionRecord(paths, {isSessionAlive: async () => true})).resolves.toMatchObject({
+			port: 0,
+			ports: [],
+		});
+	});
 });

@@ -33,14 +33,17 @@ interface ReadSessionRecord {
 	startedAt: string;
 }
 
-function normalizeSessionRecordPorts(port: number | undefined, ports: number[] | undefined): number[] {
-	if (ports !== undefined && ports.length > 0) {
+function normalizeSessionRecordPorts(port: unknown, ports: unknown): number[] | null {
+	if (ports !== undefined) {
+		if (!Array.isArray(ports) || !ports.every(isSafePort)) {
+			return null;
+		}
 		return ports;
 	}
-	if (port !== undefined) {
+	if (isSafePort(port)) {
 		return [port];
 	}
-	return [];
+	return null;
 }
 
 function parseSessionRecord(value: unknown): ReadSessionRecord | null {
@@ -49,16 +52,16 @@ function parseSessionRecord(value: unknown): ReadSessionRecord | null {
 	}
 
 	const record = value as Partial<ReadSessionRecord>;
-	const parsedPorts = normalizeSessionRecordPorts(record.port, Array.isArray(record.ports) ? (record.ports as number[]) : undefined);
+	const parsedPorts = normalizeSessionRecordPorts(record.port, record.ports);
+	const validPrimaryPort = record.port === 0 ? parsedPorts !== null && parsedPorts.length === 0 : isSafePort(record.port);
 	if (
 		typeof record.namespace !== 'string' ||
 		typeof record.worktreePath !== 'string' ||
 		typeof record.branch !== 'string' ||
 		!isSafeProcessId(record.pgid) ||
 		!isSafeProcessId(record.pid) ||
-		!isSafePort(record.port) ||
-		!parsedPorts.every(isSafePort) ||
-		parsedPorts.length === 0 ||
+		!validPrimaryPort ||
+		parsedPorts === null ||
 		typeof record.logPath !== 'string' ||
 		typeof record.startedAt !== 'string'
 	) {
