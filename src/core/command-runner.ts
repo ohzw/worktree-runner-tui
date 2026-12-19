@@ -1,5 +1,5 @@
-import {appendFileSync, closeSync, copyFileSync, mkdirSync, openSync, realpathSync} from 'node:fs';
-import {spawn} from 'node:child_process';
+import {appendFileSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, realpathSync} from 'node:fs';
+import {spawn, type ChildProcess} from 'node:child_process';
 import path from 'node:path';
 
 interface CommandLogOptions {
@@ -17,7 +17,10 @@ function writeLogLine(logPath: string, text: string): void {
 
 function isContainedPath(root: string, target: string, allowEqual: boolean): boolean {
 	const relativePath = path.relative(root, target);
-	return (allowEqual && relativePath === '') || (relativePath !== '' && !relativePath.startsWith('..') && !path.isAbsolute(relativePath));
+	if (relativePath === '') {
+		return allowEqual;
+	}
+	return relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
 }
 
 function resolveSourcePath(root: string, inputPath: string): string {
@@ -33,19 +36,54 @@ function resolveSourcePath(root: string, inputPath: string): string {
 	return realSource;
 }
 
+function assertExistingAncestorContained(realRoot: string, targetDir: string): void {
+	let current = targetDir;
+	while (true) {
+		try {
+			const realCurrent = realpathSync(current);
+			if (!isContainedPath(realRoot, realCurrent, true)) {
+				throw new Error(`destination must stay under ${realRoot}`);
+			}
+			return;
+		} catch (error) {
+			if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+				const parent = path.dirname(current);
+				if (parent === current) {
+					throw new Error(`destination must stay under ${realRoot}`);
+				}
+				current = parent;
+				continue;
+			}
+			throw error;
+		}
+	}
+}
+
 function resolveDestinationPath(root: string, inputPath: string): string {
 	const realRoot = realpathSync(root);
 	const destination = path.resolve(realRoot, inputPath);
 	const basename = path.basename(destination);
-	if (basename === '' || basename === '.' || basename === '..') {
+	if (basename === '' || basename === '.' || basename === '..' || !isContainedPath(realRoot, destination, false)) {
 		throw new Error(`destination must stay under ${realRoot}`);
 	}
-	mkdirSync(path.dirname(destination), {recursive: true});
-	const realParent = realpathSync(path.dirname(destination));
+	const parentDir = path.dirname(destination);
+	assertExistingAncestorContained(realRoot, parentDir);
+	mkdirSync(parentDir, {recursive: true});
+	const realParent = realpathSync(parentDir);
 	if (!isContainedPath(realRoot, realParent, true)) {
 		throw new Error(`destination must stay under ${realRoot}`);
 	}
-	return path.join(realParent, basename);
+	const resolvedDestination = path.join(realParent, basename);
+	try {
+		if (lstatSync(resolvedDestination).isSymbolicLink()) {
+			throw new Error(`destination must not be a symlink: ${resolvedDestination}`);
+		}
+	} catch (error) {
+		if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) {
+			throw error;
+		}
+	}
+	return resolvedDestination;
 }
 
 function runBuiltInCommand(input: {command: string[]; cwd: string; logPath: string; workspaceRoot: string | undefined; errorLabel: string}): boolean {
@@ -84,62 +122,69 @@ export function runCommandToLog({
 	errorLabel = 'setup command',
 	workspaceRoot,
 }: CommandLogOptions): Promise<{logPath: string}> {
-	mkdirSync(logsDir, {recursive: true});
-	const logPath = path.join(logsDir, `${logFileBase}.log`);
-	const fd = openSync(logPath, 'a');
-	const {promise, resolve, reject} = Promise.withResolvers<{logPath: string}>();
-	let settled = false;
+	return new Promise((resolve, reject) => {
+		mkdirSync(logsDir, {recursive: true});
+		const logPath = path.join(logsDir, `${logFileBase}.log`);
+		const fd = openSync(logPath, 'a');
+		let settled = false;
 
-	const finalize = () => {
-		if (settled) {
-			return false;
-		}
-		settled = true;
-		closeSync(fd);
-		return true;
-	};
-
-	try {
-		if (runBuiltInCommand({command, cwd, logPath, workspaceRoot, errorLabel})) {
-			if (finalize()) {
-				resolve({logPath});
+		const finalize = () => {
+			if (settled) {
+				return false;
 			}
-			return promise;
-		}
-	} catch (error) {
-		if (finalize()) {
-			reject(new Error(`${errorLabel}: ${error instanceof Error ? error.message : String(error)}; see ${logPath}`));
-		}
-		return promise;
-	}
+			settled = true;
+			closeSync(fd);
+			return true;
+		};
 
-	const child = spawn(command[0]!, command.slice(1), {
-		cwd,
-		env: getLogEnvironment(),
-		stdio: ['ignore', fd, fd],
-	});
-
-	child.once('error', error => {
-		if (finalize()) {
-			reject(error);
-		}
-	});
-	child.once('exit', (code, signal) => {
-		if (!finalize()) {
+		try {
+			if (runBuiltInCommand({command, cwd, logPath, workspaceRoot, errorLabel})) {
+				if (finalize()) {
+					resolve({logPath});
+				}
+				return;
+			}
+		} catch (error) {
+			if (finalize()) {
+				reject(new Error(`${errorLabel}: ${error instanceof Error ? error.message : String(error)}; see ${logPath}`));
+			}
 			return;
 		}
-		if (code === 0) {
-			resolve({logPath});
-			return;
-		}
-		if (code !== null) {
-			reject(new Error(`${errorLabel} exited with code ${code}; see ${logPath}`));
-			return;
-		}
-		reject(new Error(`${errorLabel} exited due to signal ${signal ?? 'unknown'}; see ${logPath}`));
-	});
 
-	return promise;
+		let child: ChildProcess;
+		try {
+			child = spawn(command[0]!, command.slice(1), {
+				cwd,
+				env: getLogEnvironment(),
+				stdio: ['ignore', fd, fd],
+			});
+		} catch (error) {
+			if (finalize()) {
+				reject(error);
+			}
+			return;
+		}
+
+		child.once('error', error => {
+			if (finalize()) {
+				reject(error);
+			}
+		});
+		child.once('exit', (code, signal) => {
+			if (!finalize()) {
+				return;
+			}
+			if (code === 0) {
+				resolve({logPath});
+				return;
+			}
+			if (code !== null) {
+				reject(new Error(`${errorLabel} exited with code ${code}; see ${logPath}`));
+				return;
+			}
+			reject(new Error(`${errorLabel} exited due to signal ${signal ?? 'unknown'}; see ${logPath}`));
+		});
+	});
 }
 
 export function startDetachedCommand({
@@ -153,46 +198,53 @@ export function startDetachedCommand({
 	logsDir: string;
 	logFileBase: string;
 }): Promise<{pid: number; pgid: number; logPath: string}> {
-	mkdirSync(logsDir, {recursive: true});
-	const logPath = path.join(logsDir, `${logFileBase}.log`);
-	const fd = openSync(logPath, 'a');
-	const {promise, resolve, reject} = Promise.withResolvers<{pid: number; pgid: number; logPath: string}>();
-	let settled = false;
+	return new Promise((resolve, reject) => {
+		mkdirSync(logsDir, {recursive: true});
+		const logPath = path.join(logsDir, `${logFileBase}.log`);
+		const fd = openSync(logPath, 'a');
+		let settled = false;
 
-	const child = spawn(command[0]!, command.slice(1), {
-		cwd,
-		detached: true,
-		env: getLogEnvironment(),
-		stdio: ['ignore', fd, fd],
-	});
+		const finalize = () => {
+			if (settled) {
+				return false;
+			}
+			settled = true;
+			closeSync(fd);
+			return true;
+		};
 
-	const finalize = () => {
-		if (settled) {
-			return false;
-		}
-		settled = true;
-		closeSync(fd);
-		return true;
-	};
-
-	child.once('error', error => {
-		if (finalize()) {
-			reject(error);
-		}
-	});
-	child.once('spawn', () => {
-		const pid = child.pid;
-		if (pid === undefined) {
+		let child: ChildProcess;
+		try {
+			child = spawn(command[0]!, command.slice(1), {
+				cwd,
+				detached: true,
+				env: getLogEnvironment(),
+				stdio: ['ignore', fd, fd],
+			});
+		} catch (error) {
 			if (finalize()) {
-				reject(new Error('spawn succeeded without pid'));
+				reject(error);
 			}
 			return;
 		}
-		child.unref();
-		if (finalize()) {
-			resolve({pid, pgid: pid, logPath});
-		}
-	});
 
-	return promise;
+		child.once('error', error => {
+			if (finalize()) {
+				reject(error);
+			}
+		});
+		child.once('spawn', () => {
+			const pid = child.pid;
+			if (pid === undefined) {
+				if (finalize()) {
+					reject(new Error('spawn succeeded without pid'));
+				}
+				return;
+			}
+			child.unref();
+			if (finalize()) {
+				resolve({pid, pgid: pid, logPath});
+			}
+		});
+	});
 }

@@ -23,6 +23,7 @@ It keeps one active runtime session per namespace, lets you switch worktrees wit
 ## Requirements
 
 - Node.js `>=20`
+- POSIX environment (macOS / Linux) for process-group lifecycle management
 - Git
 - A Git repository (additional linked worktrees optional)
 - Optional: GitHub CLI (`gh`) and a GitHub origin remote for pull request metadata and `o` / Open PR
@@ -80,6 +81,7 @@ Primary shortcuts in the footer:
 
 - `↑↓` / `j` `k` — move selection
 - `Enter` — start, switch to, or restart the selected worktree
+- `/` — filter worktrees by branch, path, commit, or pull request
 - `i` — run `setupCommand` when configured
 - `e` — open the selected worktree in the configured editor when `editorCommand` is configured
 - `o` — open the selected worktree's pull request when GitHub metadata is available
@@ -88,13 +90,13 @@ Primary shortcuts in the footer:
 - `s` — stop active session
 - `r` — refresh worktree metadata
 - `?` — show help
-- `q` — quit
+- `q` / `Esc` — quit
 
 Additional shortcuts from the help window:
 
 - `g` / `G` — jump to first / last worktree
 - `[` / `]` — scroll logs
-- `PageUp` / `PageDn` — page the selection list
+- `PageUp` / `PageDn` — scroll the Selection / Action detail pane
 - Mouse wheel — scroll the pane under the cursor
 - `d` / `y` — confirm delete after arming it
 - `Esc` / `n` / `q` — cancel delete confirmation
@@ -152,7 +154,7 @@ Notes:
 
 - `setupCommand` is optional and never runs automatically; `i` only appears when it is configured. It accepts one argv array or an array of argv arrays executed in order. The built-in `["copy-root-file", "source", "destination"]` copies from the repo root into the selected worktree.
 - `editorCommand` is optional; when set, the selected worktree path is appended to the argv and `e` becomes available
-- Use `ports` for every backend/frontend/dev-server port the command may bind; legacy single `port` configs still load
+- Use `ports` for every backend/frontend/dev-server port the command may bind (empty `[]` or omitted for portless commands); legacy single `port` configs still load
 - The generated default config auto-detects package manager hints from `packageManager` or common lockfiles and chooses a default script such as `dev`, `start`, or `serve`
 - Session records and logs are stored under the repository's Git common dir, so they are shared across worktrees in the same repo
 

@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {stat} from 'node:fs/promises';
+import {realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 
@@ -25,31 +25,35 @@ export function parseWorktreeListPorcelain(input: string, mainWorktreePath: stri
 		return [];
 	}
 
-	return trimmed
-		.split(/\n\s*\n/)
-		.filter(Boolean)
-		.map(block => {
-			const lines = block.split('\n');
-			const pathLine = lines.find(line => line.startsWith('worktree '));
-			const headLine = lines.find(line => line.startsWith('HEAD '));
-			const branchLine = lines.find(line => line.startsWith('branch '));
-			const detached = lines.includes('detached');
-			const worktreePath = pathLine?.slice('worktree '.length) ?? '';
-			const fullRef = branchLine?.slice('branch '.length) ?? '';
+	const rows: WorktreeRow[] = [];
+	for (const block of trimmed.split(/\n\s*\n/).filter(Boolean)) {
+		const lines = block.split('\n');
+		const isBare = lines.includes('bare');
+		const isPrunable = lines.some(line => line === 'prunable' || line.startsWith('prunable '));
+		const pathLine = lines.find(line => line.startsWith('worktree '));
+		const worktreePath = pathLine?.slice('worktree '.length) ?? '';
+		if (isBare || isPrunable || worktreePath.length === 0) {
+			continue;
+		}
+		const headLine = lines.find(line => line.startsWith('HEAD '));
+		const branchLine = lines.find(line => line.startsWith('branch '));
+		const detached = lines.includes('detached');
+		const fullRef = branchLine?.slice('branch '.length) ?? '';
 
-			return {
-				path: worktreePath,
-				branch: branchLine ? fullRef.replace('refs/heads/', '') : detached ? '(detached)' : '(unknown)',
-				headSha: headLine?.slice('HEAD '.length) ?? '',
-				isMain: worktreePath === mainWorktreePath,
-				isExternal: isExternalWorktree(mainWorktreePath, worktreePath),
-				createdAtMs: null,
-			};
+		rows.push({
+			path: worktreePath,
+			branch: branchLine ? fullRef.replace('refs/heads/', '') : detached ? '(detached)' : '(unknown)',
+			headSha: headLine?.slice('HEAD '.length) ?? '',
+			isMain: worktreePath === mainWorktreePath,
+			isExternal: isExternalWorktree(mainWorktreePath, worktreePath),
+			createdAtMs: null,
 		});
+	}
+	return rows;
 }
 
 
-export function sortWorktrees(rows: WorktreeRow[], _activePath: string | null): WorktreeRow[] {
+export function sortWorktrees(rows: WorktreeRow[]): WorktreeRow[] {
 	return [...rows].sort((left, right) => {
 		if (left.isMain !== right.isMain) {
 			return left.isMain ? -1 : 1;
@@ -70,22 +74,45 @@ export function sortWorktrees(rows: WorktreeRow[], _activePath: string | null): 
 	});
 }
 
+async function resolveCanonicalPath(targetPath: string): Promise<string> {
+	try {
+		return await realpath(targetPath);
+	} catch {
+		return targetPath;
+	}
+}
+
 async function readWorktreeCreatedAtMs(worktreePath: string): Promise<number | null> {
 	try {
 		const stats = await stat(worktreePath);
-		return stats.birthtimeMs;
+		if (Number.isFinite(stats.birthtimeMs) && stats.birthtimeMs > 0) {
+			return stats.birthtimeMs;
+		}
+		if (Number.isFinite(stats.ctimeMs) && stats.ctimeMs > 0) {
+			return stats.ctimeMs;
+		}
+		return null;
 	} catch {
 		return null;
 	}
 }
 
 export async function readWorktrees(cwd: string, mainWorktreePath: string): Promise<WorktreeRow[]> {
-	const {stdout} = await execFileAsync('git', ['worktree', 'list', '--porcelain'], {cwd});
-	const rows = parseWorktreeListPorcelain(stdout, mainWorktreePath);
-	return Promise.all(rows.map(async row => ({
-		...row,
-		createdAtMs: await readWorktreeCreatedAtMs(row.path),
-	})));
+	const [{stdout}, canonicalMainPath] = await Promise.all([
+		execFileAsync('git', ['worktree', 'list', '--porcelain'], {cwd}),
+		resolveCanonicalPath(mainWorktreePath),
+	]);
+	const rows = parseWorktreeListPorcelain(stdout, canonicalMainPath);
+	return Promise.all(rows.map(async row => {
+		const canonicalPath = await resolveCanonicalPath(row.path);
+		return {
+			...row,
+			path: canonicalPath,
+			isMain: canonicalPath === canonicalMainPath,
+			isExternal: isExternalWorktree(canonicalMainPath, canonicalPath),
+			createdAtMs: await readWorktreeCreatedAtMs(canonicalPath),
+		};
+	}));
 }
 
 export function toShortPath(mainWorktreePath: string, worktreePath: string): string {

@@ -1,8 +1,10 @@
+import {realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
+const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export interface UpstreamInfo {
 	branch: string;
@@ -82,7 +84,7 @@ export function parseGitStatusSummary(output: string): GitStatusSummary {
 
 export async function readGitStatusSummary(cwd: string): Promise<GitStatusSummary> {
 	try {
-		const {stdout} = await execFileAsync('git', ['status', '--branch', '--porcelain=v2'], {cwd});
+		const {stdout} = await execFileAsync('git', ['status', '--branch', '--porcelain=v2'], {cwd, maxBuffer: GIT_MAX_BUFFER_BYTES});
 		return parseGitStatusSummary(stdout);
 	} catch {
 		return {upstreamUnavailable: true};
@@ -95,7 +97,10 @@ export async function readBranchCreatedAtMs(cwd: string, branch: string): Promis
 	}
 
 	try {
-		const {stdout} = await execFileAsync('git', ['reflog', 'show', '--format=%ct', `refs/heads/${branch}`], {cwd});
+		const {stdout} = await execFileAsync('git', ['reflog', 'show', '--format=%ct', `refs/heads/${branch}`, '--'], {
+			cwd,
+			maxBuffer: GIT_MAX_BUFFER_BYTES,
+		});
 		const trimmed = stdout.trim();
 		if (trimmed.length === 0) {
 			return null;
@@ -117,13 +122,21 @@ export async function readHeadCommitInfo(cwd: string): Promise<HeadCommitInfo | 
 	}
 }
 
+async function resolveCanonicalPath(targetPath: string): Promise<string> {
+	try {
+		return await realpath(targetPath);
+	} catch {
+		return targetPath;
+	}
+}
+
 export async function resolveRepoContext(cwd: string): Promise<RepoContext> {
 	const [{stdout: workspaceRootRaw}, {stdout: gitCommonDirRaw}] = await Promise.all([
 		execFileAsync('git', ['rev-parse', '--show-toplevel'], {cwd}),
 		execFileAsync('git', ['rev-parse', '--git-common-dir'], {cwd}),
 	]);
-	const workspaceRoot = workspaceRootRaw.trim();
-	const gitCommonDir = path.resolve(workspaceRoot, gitCommonDirRaw.trim());
-	const mainWorktreePath = path.dirname(gitCommonDir);
+	const workspaceRoot = await resolveCanonicalPath(workspaceRootRaw.trim());
+	const gitCommonDir = await resolveCanonicalPath(path.resolve(cwd, gitCommonDirRaw.trim()));
+	const mainWorktreePath = path.basename(gitCommonDir) === '.git' ? path.dirname(gitCommonDir) : workspaceRoot;
 	return {workspaceRoot, mainWorktreePath, gitCommonDir};
 }

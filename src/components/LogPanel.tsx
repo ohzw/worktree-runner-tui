@@ -1,3 +1,4 @@
+import {useMemo} from 'react';
 import {Box, Text} from 'ink';
 import type {AppLogEntry} from '../core/runtime.js';
 import {sanitizeInlineText} from '../core/worktree-projection.js';
@@ -18,7 +19,8 @@ const APPLICATION_PROGRAM_COMMAND = '\u009F';
 type LogColor = 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white' | 'gray';
 type LineStyle = {color?: LogColor; dimColor?: boolean; bold?: boolean};
 type LineSegment = {text: string} & LineStyle;
-type LineSpec = {segments: LineSegment[]};
+export type LogLineSpec = {segments: LineSegment[]};
+type LineSpec = LogLineSpec;
 
 const ANSI_FOREGROUND_COLORS = new Map<number, LogColor>([
 	[30, 'black'],
@@ -279,25 +281,27 @@ export function buildLogLines(logs: AppLogEntry[]): LineSpec[] {
 
 export function LogPanel({
 	logs,
+	parsedLines,
 	width,
 	height,
 	scrollOffset = 0,
 	title = 'Logs (*.log · tail 120)',
 }: {
 	logs: AppLogEntry[];
+	parsedLines?: readonly LogLineSpec[];
 	width?: number;
 	height?: number;
 	scrollOffset?: number;
 	title?: string;
 }) {
-	const lines = buildLogLines(logs);
-	const viewport = sliceTailViewport(lines, height === undefined ? lines.length : height - 3, scrollOffset);
+	const computedLines = useMemo(() => (parsedLines === undefined ? buildLogLines(logs) : parsedLines), [logs, parsedLines]);
+	const viewport = sliceTailViewport(computedLines, height === undefined ? computedLines.length : height - 3, scrollOffset);
 	const contentViewportHeight = viewport.viewportHeight;
 	const startIndex = viewport.startIndex;
 	const visibleLines = viewport.visibleItems;
-	const showScrollbar = height !== undefined && lines.length > contentViewportHeight;
+	const showScrollbar = height !== undefined && computedLines.length > contentViewportHeight;
 	const scrollbarThumbRows = showScrollbar
-		? getScrollbarThumbRows(lines.length, contentViewportHeight, viewport.topScrollOffset)
+		? getScrollbarThumbRows(computedLines.length, contentViewportHeight, viewport.topScrollOffset)
 		: new Set<number>();
 
 	return (
@@ -307,12 +311,12 @@ export function LogPanel({
 			</Text>
 			<Box height={contentViewportHeight} flexDirection="column" overflow="hidden">
 				{visibleLines.map((line, index) => (
-					<Box key={`${startIndex + index}-${getLineText(line)}`} flexDirection="row">
+					<Box key={startIndex + index} flexDirection="row">
 						<Box flexGrow={1} flexShrink={1}>
 							<Text wrap="truncate-end">
 								{line.segments.map((segment, segmentIndex) => (
 									<Text
-										key={`${segmentIndex}-${segment.text}`}
+										key={segmentIndex}
 										color={segment.color}
 										dimColor={segment.dimColor}
 										bold={segment.bold}

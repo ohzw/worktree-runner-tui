@@ -5,7 +5,7 @@ import path from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 import {readSessionRecord, getSessionPaths} from './session-store.js';
 import {parseGitStatusSummary} from './git-metadata.js';
-import {buildActions, toAppRow} from './runtime.js';
+import {buildActions, buildRuntime, toAppRow} from './runtime.js';
 const TEST_GITHUB_OWNER = 'finn-inc';
 const TEST_GITHUB_REPOSITORY = 'reclaim-the-forest';
 const TEST_GITHUB_REMOTE_URL = `https://github.com/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}.git`;
@@ -19,24 +19,20 @@ const TEST_MERGED_PR_RESPONSE = JSON.stringify([{
 	base: {ref: 'develop'},
 }]);
 
-function buildGhPullRequestArgs(branch: string, state: 'all' | 'open'): string {
-	return `api -X GET repos/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}/pulls -f state=${state} -f head=${TEST_GITHUB_OWNER}:${branch} -F per_page=1 --hostname github.com`;
+function buildGhPullRequestArgs(branch: string): string {
+	return `api -X GET repos/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}/pulls -f state=all -f head=${TEST_GITHUB_OWNER}:${branch} -F per_page=10 --hostname github.com`;
 }
 
 function writeMockGhBinary(
 	ghPath: string,
 	callsPath: string,
-	openArgs: string,
-	allArgs: string,
+	expectedArgs: string,
+	responseBody: string = TEST_MERGED_PR_RESPONSE,
 ): void {
 	writeFileSync(ghPath, `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(callsPath)}
-if [ "$*" = ${JSON.stringify(openArgs)} ]; then
-	printf '[]'
-	exit 0
-fi
-if [ "$*" = ${JSON.stringify(allArgs)} ]; then
-	printf ${JSON.stringify(TEST_MERGED_PR_RESPONSE)}
+if [ "$*" = ${JSON.stringify(expectedArgs)} ]; then
+	printf ${JSON.stringify(responseBody)}
 	exit 0
 fi
 exit 2
@@ -44,11 +40,14 @@ exit 2
 	chmodSync(ghPath, 0o755);
 }
 
-function writeMockBrowserBinary(browserPath: string, callsPath: string): void {
-	writeFileSync(browserPath, `#!/bin/sh
+function writeMockBrowserBinaries(binDir: string, callsPath: string): void {
+	for (const binaryName of ['open', 'xdg-open']) {
+		const browserPath = path.join(binDir, binaryName);
+		writeFileSync(browserPath, `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(callsPath)}
 `);
-	chmodSync(browserPath, 0o755);
+		chmodSync(browserPath, 0o755);
+	}
 }
 
 function commitTrackedFiles(root: string, ...files: string[]): void {
@@ -179,9 +178,8 @@ describe('pull request metadata', () => {
 		mkdirSync(binDir);
 		const callsPath = path.join(root, 'gh-calls.log');
 		const ghPath = path.join(binDir, 'gh');
-		const openArgs = buildGhPullRequestArgs(branch, 'open');
-		const allArgs = buildGhPullRequestArgs(branch, 'all');
-		writeMockGhBinary(ghPath, callsPath, openArgs, allArgs);
+		const allArgs = buildGhPullRequestArgs(branch);
+		writeMockGhBinary(ghPath, callsPath, allArgs);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
 
@@ -200,7 +198,7 @@ describe('pull request metadata', () => {
 			});
 			const calls = readFileSync(callsPath, 'utf8').trim().split('\n');
 			const callLog = calls.join('\n');
-			expect(calls).toEqual([openArgs, allArgs]);
+			expect(calls).toEqual([allArgs]);
 			expect(callLog).not.toContain('graphql');
 			expect(callLog).not.toContain('pr list');
 		} finally {
@@ -245,8 +243,8 @@ describe('buildActions worktree actions', () => {
 		mkdirSync(binDir);
 		const ghCallsPath = path.join(root, 'gh-calls.log');
 		const browserCallsPath = path.join(root, 'browser-calls.log');
-		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch, 'open'), buildGhPullRequestArgs(branch, 'all'));
-		writeMockBrowserBinary(path.join(binDir, 'open'), browserCallsPath);
+		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
+		writeMockBrowserBinaries(binDir, browserCallsPath);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
 
@@ -376,5 +374,62 @@ describe('toAppRow', () => {
 		expect(row.headSha).toBe('46af3f1c');
 		expect(row.headCommit).toEqual(headCommit);
 		expect(row.shortPath).toBe('.worktree/feat-a');
+	});
+});
+
+describe('buildRuntime caching and self-worktree deletion', () => {
+	it('reuses cached PR metadata across non-forced actions and invalidates on explicit refresh', async () => {
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'wctui-runtime-pr-cache-')));
+		initGitRepo(root);
+		writeRepoConfigAndPackage(root, 'runtime-pr-cache');
+		const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+		const binDir = path.join(root, 'bin');
+		mkdirSync(binDir);
+		const ghCallsPath = path.join(root, 'gh-calls.log');
+		const browserCallsPath = path.join(root, 'browser-calls.log');
+		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
+		writeMockBrowserBinaries(binDir, browserCallsPath);
+		const previousPath = process.env.PATH;
+		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
+
+		try {
+			const {initialModel, actions} = await buildRuntime(root);
+			expect(initialModel.rows[0]?.pullRequest?.kind).toBe('found');
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(1);
+
+			await actions.openPullRequest(root);
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(1);
+
+			await actions.refresh();
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(2);
+		} finally {
+			if (previousPath === undefined) {
+				delete process.env.PATH;
+			} else {
+				process.env.PATH = previousPath;
+			}
+		}
+	});
+
+	it('succeeds when deleting the linked worktree from which the runtime was started', async () => {
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'wctui-runtime-self-delete-')));
+		const worktreePath = path.join(root, '.worktrees', 'feat-self');
+		initGitRepo(root);
+		writeFileSync(path.join(root, 'package.json'), '{}');
+		writeFileSync(path.join(root, '.worktree-runner-tui.jsonc'), JSON.stringify({
+			namespace: 'runtime-self-delete',
+			command: ['node', '-e', 'console.log("ready")'],
+			ports: [],
+			requiredFiles: ['package.json'],
+			orphanMatchers: [],
+		}));
+		execFileSync('git', ['worktree', 'add', '-b', 'feat/self', worktreePath], {cwd: root});
+		const realWorktreePath = realpathSync(worktreePath);
+
+		const {actions} = await buildRuntime(realWorktreePath);
+		const result = await actions.deleteWorktree(realWorktreePath);
+
+		expect(result.status).toEqual({kind: 'idle', message: 'deleted feat/self'});
+		expect(existsSync(realWorktreePath)).toBe(false);
 	});
 });

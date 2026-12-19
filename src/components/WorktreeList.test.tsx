@@ -194,4 +194,26 @@ describe('WorktreeList', () => {
 		expect(rowText).not.toContain('Selection pane metadata');
 	});
 
+	it('preserves the [root] suffix inside an 80-column narrow pane and distinguishes empty worktree lists', () => {
+		const rows: AppRow[] = [
+			{
+				path: '/repo',
+				shortPath: '.',
+				branch: 'feature/very-long-branch-name-that-must-truncate',
+				tags: ['main'],
+			},
+		];
+		const narrowTree = WorktreeList({rows, selectedIndex: 0, width: 26, stacked: false});
+		const leafRowElement = collectElements(narrowTree).find(
+			element => textContent(element.props.children).startsWith('> - ') && textContent(element.props.children).includes('[root]'),
+		);
+		const rowText = textContent(leafRowElement);
+		expect(rowText).toContain('[root]');
+		expect(rowText).toContain('…');
+		expect(rowText.length).toBeLessThanOrEqual(22);
+		const emptyNoFilter = WorktreeList({rows: [], selectedIndex: 0, width: 40, height: 10, stacked: false, totalRowCount: 0});
+		expect(textContent(emptyNoFilter)).toContain('No worktrees found.');
+		expect(textContent(emptyNoFilter)).not.toContain('No worktrees match filter.');
+	});
+
 });

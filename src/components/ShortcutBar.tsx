@@ -6,11 +6,19 @@ interface KeyHint {
 	label: string;
 }
 
-function buildKeyHints(setupAvailable: boolean, editorAvailable: boolean, confirmationOpen: boolean): KeyHint[] {
+function buildKeyHints(setupAvailable: boolean, editorAvailable: boolean, confirmationOpen: boolean, filterOpen: boolean): KeyHint[] {
 	if (confirmationOpen) {
 		return [
 			{binding: 'd/y', label: 'Confirm'},
 			{binding: 'Esc/n/q', label: 'Cancel'},
+		];
+	}
+	if (filterOpen) {
+		return [
+			{binding: '↑↓', label: 'Move'},
+			{binding: 'Enter', label: 'Switch'},
+			{binding: 'Backspace', label: 'Edit'},
+			{binding: 'Esc', label: 'Clear filter'},
 		];
 	}
 
@@ -44,12 +52,14 @@ export function ShortcutBar({
 	setupAvailable,
 	editorAvailable,
 	confirmationOpen,
+	filterOpen = false,
 }: {
 	setupAvailable: boolean;
 	editorAvailable: boolean;
 	confirmationOpen: boolean;
+	filterOpen?: boolean;
 }) {
-	const keyHints = buildKeyHints(setupAvailable, editorAvailable, confirmationOpen);
+	const keyHints = buildKeyHints(setupAvailable, editorAvailable, confirmationOpen, filterOpen);
 
 	return (
 		<Box flexShrink={0} paddingX={1}>

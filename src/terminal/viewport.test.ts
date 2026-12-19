@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {getScrollbarThumbRows, sliceListViewport, sliceTailViewport} from './viewport.js';
+import {getScrollbarThumbRows, getStringDisplayWidth, sliceListViewport, sliceTailViewport, truncateToDisplayWidth, wrapTextToWidth} from './viewport.js';
 
 describe('sliceListViewport', () => {
 	it('clamps negative and oversized scroll offsets before slicing from the top', () => {
@@ -74,5 +74,18 @@ describe('getScrollbarThumbRows', () => {
 
 	it('returns no thumb when all rows fit', () => {
 		expect([...getScrollbarThumbRows(3, 4, 0)]).toEqual([]);
+	});
+});
+
+describe('display width helpers', () => {
+	it('measures and truncates wide characters without breaking surrogate pairs', () => {
+		expect(getStringDisplayWidth('あいう')).toBe(6);
+		expect(truncateToDisplayWidth('あいうえお', 5)).toBe('あい…');
+		expect(truncateToDisplayWidth('abcdef', 4)).toBe('abc…');
+	});
+
+	it('wraps long lines into bounded visual lines', () => {
+		expect(wrapTextToWidth('alpha beta gamma', 10)).toEqual(['alpha beta', 'gamma']);
+		expect(wrapTextToWidth('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij']);
 	});
 });

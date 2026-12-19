@@ -25,4 +25,27 @@ describe('readLogs', () => {
 
 		await expect(readLogs(logsDir, path.join(logsDir, 'missing.log'))).resolves.toEqual([]);
 	});
+
+	it('reads activeLogPath even when logsDir contains more than 100 log files', async () => {
+		const logsDir = mkdtempSync(path.join(tmpdir(), 'wctui-logs-many-'));
+		for (let index = 0; index < 110; index += 1) {
+			writeFileSync(path.join(logsDir, `entry-${String(index).padStart(3, '0')}.log`), `line-${index}\n`);
+		}
+		const targetPath = path.join(logsDir, 'zzz-active.log');
+		writeFileSync(targetPath, 'active-output\n');
+
+		await expect(readLogs(logsDir, targetPath)).resolves.toEqual([
+			{name: 'zzz-active.log', path: targetPath, content: 'active-output'},
+		]);
+	});
+
+	it('does not corrupt multibyte UTF-8 characters when slicing oversized logs', async () => {
+		const logsDir = mkdtempSync(path.join(tmpdir(), 'wctui-logs-utf8-'));
+		const logPath = path.join(logsDir, 'utf8.log');
+		writeFileSync(logPath, `${'あ'.repeat(8000)}\n完了\n`, 'utf8');
+
+		const [entry] = await readLogs(logsDir, logPath);
+		expect(entry?.content).toContain('完了');
+		expect(entry?.content).not.toContain('\uFFFD');
+	});
 });

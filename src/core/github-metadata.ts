@@ -99,46 +99,58 @@ export function normalizePullRequestUrlForRepository(url: string, repository: Gi
 	if (
 		parsedUrl.protocol !== 'https:'
 		|| parsedUrl.hostname.toLowerCase() !== repository.host
-		|| parsedUrl.pathname !== expectedPath
+		|| parsedUrl.pathname.toLowerCase() !== expectedPath.toLowerCase()
 		|| parsedUrl.search !== ''
 		|| parsedUrl.hash !== ''
 	) {
 		return null;
 	}
 
-	return `https://${repository.host}${expectedPath}`;
+	return `https://${repository.host}${parsedUrl.pathname}`;
 }
 
-async function readGitHubRepository(cwd: string): Promise<GitHubRepository> {
-	const {stdout} = await execFileAsync('git', ['config', '--get', 'remote.origin.url'], {cwd});
-	const repository = parseGitHubRepositoryFromRemoteUrl(stdout);
-	if (!repository || !isGitHubMetadataHostAllowed(repository.host)) {
-		throw new Error('GitHub repository remote unavailable');
+async function readRemoteUrl(cwd: string, remoteName: string): Promise<string | null> {
+	try {
+		const {stdout} = await execFileAsync('git', ['config', '--get', `remote.${remoteName}.url`], {cwd});
+		return stdout.trim() || null;
+	} catch {
+		return null;
 	}
-	return repository;
+}
+
+export async function readGitHubRepository(cwd: string): Promise<GitHubRepository | null> {
+	for (const remoteName of ['origin', 'upstream']) {
+		const remoteUrl = await readRemoteUrl(cwd, remoteName);
+		if (remoteUrl === null) {
+			continue;
+		}
+		const repository = parseGitHubRepositoryFromRemoteUrl(remoteUrl);
+		if (repository && isGitHubMetadataHostAllowed(repository.host)) {
+			return repository;
+		}
+		return null;
+	}
+	return null;
 }
 
 function buildPullRequestListArgs(
 	repository: GitHubRepository,
 	branch: string,
-	state: 'all' | 'open',
 ): string[] {
-	const args = [
+	return [
 		'api',
 		'-X',
 		'GET',
 		`repos/${repository.owner}/${repository.name}/pulls`,
 		'-f',
-		`state=${state}`,
+		'state=all',
 		'-f',
 		`head=${repository.owner}:${branch}`,
 		'-F',
-		'per_page=1',
+		'per_page=10',
+		'--hostname',
+		repository.host,
 	];
-
-	args.push('--hostname', repository.host);
-
-	return args;
 }
 
 function normalizePullRequestState(
@@ -178,9 +190,16 @@ function parsePullRequest(item: unknown, repository: GitHubRepository): ParsedPu
 	};
 }
 
-async function readPullRequestList(cwd: string, branch: string, state: 'all' | 'open'): Promise<ParsedPullRequest[]> {
-	const repository = await readGitHubRepository(cwd);
-	const args = buildPullRequestListArgs(repository, branch, state);
+async function readPullRequestList(
+	cwd: string,
+	branch: string,
+	resolvedRepository?: GitHubRepository | null,
+): Promise<ParsedPullRequest[]> {
+	const repository = resolvedRepository === undefined ? await readGitHubRepository(cwd) : resolvedRepository;
+	if (repository === null) {
+		throw new Error('GitHub repository remote unavailable');
+	}
+	const args = buildPullRequestListArgs(repository, branch);
 	const {stdout} = await execFileAsync('gh', args, {cwd, timeout: GH_TIMEOUT_MS});
 	const payload = JSON.parse(stdout) as unknown;
 	if (!Array.isArray(payload)) {
@@ -198,17 +217,22 @@ async function readPullRequestList(cwd: string, branch: string, state: 'all' | '
 	return pullRequests;
 }
 
-export async function readPullRequestInfo(cwd: string, branch: string): Promise<PullRequestInfo> {
+export function selectPrimaryPullRequest(pullRequests: readonly ParsedPullRequest[]): ParsedPullRequest | undefined {
+	return pullRequests.find(pullRequest => pullRequest.state === 'OPEN') ?? pullRequests[0];
+}
+
+export async function readPullRequestInfo(
+	cwd: string,
+	branch: string,
+	resolvedRepository?: GitHubRepository | null,
+): Promise<PullRequestInfo> {
 	if (branch.startsWith('(')) {
 		return {kind: 'none'};
 	}
 
 	try {
-		const openPullRequests = await readPullRequestList(cwd, branch, 'open');
-		const pullRequests = openPullRequests.length > 0
-			? openPullRequests
-			: await readPullRequestList(cwd, branch, 'all');
-		const pullRequest = pullRequests[0];
+		const pullRequests = await readPullRequestList(cwd, branch, resolvedRepository);
+		const pullRequest = selectPrimaryPullRequest(pullRequests);
 		if (!pullRequest) {
 			return {kind: 'none'};
 		}

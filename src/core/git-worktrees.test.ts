@@ -34,6 +34,23 @@ describe('parseWorktreeListPorcelain', () => {
 		expect(rows[0]?.isMain).toBe(true);
 		expect(rows[2]?.isExternal).toBe(true);
 	});
+
+	it('skips bare and prunable worktree entries', () => {
+		const raw = `worktree /repo.git
+bare
+
+worktree /repo/.worktree/live
+HEAD aaa
+branch refs/heads/feat/live
+
+worktree /repo/.worktree/gone
+HEAD bbb
+branch refs/heads/feat/gone
+prunable gitdir file points to non-existent location
+`;
+		const rows = parseWorktreeListPorcelain(raw, '/repo');
+		expect(rows.map(row => row.path)).toEqual(['/repo/.worktree/live']);
+	});
 });
 
 describe('sortWorktrees', () => {
@@ -42,7 +59,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo' ? 3 : row.path === '/repo-other' ? 2 : 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo/.worktree/feat-a');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 
@@ -51,7 +68,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo/.worktree/feat-a' ? null : row.path === '/repo' ? 3 : 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo-other', '/repo/.worktree/feat-a']);
 	});
 
@@ -60,7 +77,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: row.path === '/repo' ? 1 : null,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 
@@ -69,7 +86,7 @@ describe('sortWorktrees', () => {
 			...row,
 			createdAtMs: 1,
 		}));
-		const sorted = sortWorktrees(rows, '/repo-other');
+		const sorted = sortWorktrees(rows);
 		expect(sorted.map(row => row.path)).toEqual(['/repo', '/repo/.worktree/feat-a', '/repo-other']);
 	});
 });
