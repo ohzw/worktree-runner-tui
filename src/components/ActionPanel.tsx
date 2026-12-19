@@ -14,7 +14,7 @@ import {
 	type TagProjection,
 	type WorkingTreePartKind,
 } from '../core/worktree-projection.js';
-import {getScrollbarThumbRows, sliceListViewport} from '../terminal/viewport.js';
+import {getScrollbarThumbRows, sliceListViewport, wrapTextToWidth} from '../terminal/viewport.js';
 
 export function getActionVariant(selectedRow: AppRow, activePath: string | null): ProjectionSeverity {
 	return projectAction(selectedRow, activePath).severity;
@@ -245,6 +245,56 @@ function getPanelLines(selectedRow: AppRow | undefined, activePath: string | nul
 	return lines;
 }
 
+function wrapPanelLines(lines: readonly LineSpec[], contentWidth: number | undefined): LineSpec[] {
+	if (contentWidth === undefined) {
+		return [...lines];
+	}
+	const safeWidth = Math.max(1, contentWidth);
+	const wrapped: LineSpec[] = [];
+	for (const line of lines) {
+		const segments = wrapTextToWidth(line.text, safeWidth);
+		for (const segment of segments) {
+			wrapped.push({...line, text: segment});
+		}
+	}
+	return wrapped;
+}
+
+function resolveActionPanelVisualLines(input: {
+	selectedRow: AppRow | undefined;
+	activePath: string | null;
+	setupAvailable: boolean;
+	compactDetails: boolean;
+	width?: number;
+	height?: number;
+}): {lines: LineSpec[]; showScrollbar: boolean} {
+	const baseLines = getPanelLines(input.selectedRow, input.activePath, input.setupAvailable, input.compactDetails);
+	const baseContentWidth = input.width === undefined ? undefined : Math.max(1, input.width - 4);
+	const unwrappedOrWrapped = wrapPanelLines(baseLines, baseContentWidth);
+	const viewportHeight = input.height === undefined ? undefined : Math.max(1, input.height - 3);
+	const showScrollbar = viewportHeight !== undefined && unwrappedOrWrapped.length > viewportHeight;
+	if (showScrollbar && baseContentWidth !== undefined && baseContentWidth > 1) {
+		return {
+			lines: wrapPanelLines(baseLines, baseContentWidth - 1),
+			showScrollbar: true,
+		};
+	}
+	return {
+		lines: unwrappedOrWrapped,
+		showScrollbar,
+	};
+}
+
+export function getActionPanelLineCount(input: {
+	selectedRow: AppRow | undefined;
+	activePath: string | null;
+	setupAvailable: boolean;
+	compactDetails: boolean;
+	width?: number;
+	height?: number;
+}): number {
+	return resolveActionPanelVisualLines(input).lines.length;
+}
 
 export function ActionPanel({
 	selectedRow,
@@ -265,14 +315,20 @@ export function ActionPanel({
 	compactDetails?: boolean;
 	scrollOffset?: number;
 }) {
-	const lines = getPanelLines(selectedRow, activePath, setupAvailable, compactDetails ?? false);
+	const {lines, showScrollbar} = resolveActionPanelVisualLines({
+		selectedRow,
+		activePath,
+		setupAvailable,
+		compactDetails: compactDetails ?? false,
+		width,
+		height,
+	});
 	const viewport = height === undefined ? undefined : sliceListViewport(lines, height - 3, scrollOffset);
 	const contentViewportHeight = viewport?.viewportHeight;
 	const effectiveScrollOffset = viewport?.scrollOffset ?? 0;
 	const visibleLines = viewport?.visibleItems ?? lines;
 
-	const showScrollbar = viewport !== undefined && lines.length > viewport.viewportHeight;
-	const scrollbarThumbRows = showScrollbar
+	const scrollbarThumbRows = showScrollbar && viewport !== undefined
 		? getScrollbarThumbRows(lines.length, viewport.viewportHeight, viewport.scrollOffset)
 		: new Set<number>();
 
@@ -283,9 +339,9 @@ export function ActionPanel({
 			</Text>
 			<Box height={contentViewportHeight} flexDirection="column" overflow="hidden">
 				{visibleLines.map((line, index) => (
-					<Box key={`${effectiveScrollOffset + index}-${line.text}`} flexDirection="row">
+					<Box key={effectiveScrollOffset + index} flexDirection="row">
 						<Box flexGrow={1} flexShrink={1}>
-							<Text color={line.color} dimColor={line.dimColor} bold={line.bold} wrap="wrap">
+							<Text color={line.color} dimColor={line.dimColor} bold={line.bold} wrap="truncate-end">
 								{line.text}
 							</Text>
 						</Box>

@@ -1675,3 +1675,22 @@ it('ignores SGR mouse sequences while filter input is open', async () => {
 	expect(lastFrame()).not.toContain('65;10;10M');
 });
 
+it('clamps selection pane scroll offset so scrolling back up responds immediately', async () => {
+	const model = createModel();
+	const {lastFrame, stdin} = render(
+		<App initialModel={model} actions={makeFakeActions(model)} windowSizeOverride={{columns: 120, rows: 14}} />,
+	);
+
+	const initialFrame = lastFrame();
+	for (let step = 0; step < 25; step += 1) {
+		stdin.write('\u001B[6~');
+	}
+	await waitForInput();
+	const bottomFrame = lastFrame();
+	expect(bottomFrame).not.toBe(initialFrame);
+
+	stdin.write('\u001B[5~');
+	await waitForInput();
+	expect(lastFrame()).not.toBe(bottomFrame);
+});
+

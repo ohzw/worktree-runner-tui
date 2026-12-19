@@ -1,13 +1,15 @@
-import {LogPanel} from './LogPanel.js';
+import {LogPanel, type LogLineSpec} from './LogPanel.js';
 import type {AppLogEntry} from '../core/runtime.js';
 
 export function FloatingLogWindow({
 	logs,
+	parsedLines,
 	width,
 	height,
 	scrollOffset,
 }: {
 	logs: AppLogEntry[];
+	parsedLines?: readonly LogLineSpec[];
 	width: number;
 	height: number;
 	scrollOffset: number;
@@ -15,6 +17,7 @@ export function FloatingLogWindow({
 	return (
 		<LogPanel
 			logs={logs}
+			parsedLines={parsedLines}
 			width={width}
 			height={height}
 			scrollOffset={scrollOffset}

@@ -1,10 +1,10 @@
 import {Alert, Spinner} from '@inkjs/ui';
 import {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
-import {ActionPanel} from './components/ActionPanel.js';
+import {ActionPanel, getActionPanelLineCount} from './components/ActionPanel.js';
 import {ShortcutBar} from './components/ShortcutBar.js';
 import {Header} from './components/Header.js';
-import {HelpWindow} from './components/HelpWindow.js';
+import {HelpWindow, getHelpLineCount} from './components/HelpWindow.js';
 import {FloatingLogWindow} from './components/FloatingLogWindow.js';
 import {LogPanel, buildLogLines} from './components/LogPanel.js';
 import {WorktreeList} from './components/WorktreeList.js';
@@ -325,6 +325,7 @@ function AppShellContent({
 	const [selectionScrollOffset, setSelectionScrollOffset] = useState(0);
 	const [worktreeScrollOffset, setWorktreeScrollOffset] = useState(0);
 	const [logScrollOffset, setLogScrollOffset] = useState(0);
+	const [helpScrollOffset, setHelpScrollOffset] = useState(0);
 	const [isLogOverlayOpen, setIsLogOverlayOpen] = useState(false);
 	const [isHelpOverlayOpen, setIsHelpOverlayOpen] = useState(false);
 	const [pendingDelete, setPendingDelete] = useState<{path: string; branch: string} | null>(null);
@@ -429,14 +430,31 @@ function AppShellContent({
 	const paneHeight = stackedLayout
 		? stackedPaneHeight
 		: Math.max(3, rootHeight - STACKED_LAYOUT_FRAME_ROWS - logPaneHeight);
+	const selectionPaneWidth = stackedLayout ? bodyWidth : actionWidth;
+	const selectionViewportHeight = Math.max(1, paneHeight - 3);
+	const selectionLineCount = useMemo(
+		() => getActionPanelLineCount({
+			selectedRow: selected,
+			activePath: model.activePath,
+			setupAvailable: model.setupAvailable,
+			compactDetails: compactDetailPane,
+			width: selectionPaneWidth,
+			height: paneHeight,
+		}),
+		[selected, model.activePath, model.setupAvailable, compactDetailPane, selectionPaneWidth, paneHeight],
+	);
+	const maxSelectionScrollOffset = Math.max(0, selectionLineCount - selectionViewportHeight);
 	const selectionScrollPageSize = Math.max(1, Math.floor(paneHeight / 2));
-	const logLineCount = useMemo(() => buildLogLines(model.logs).length, [model.logs]);
+	const helpViewportHeight = Math.max(1, rootHeight - 4);
+	const helpLineCount = getHelpLineCount(model.setupAvailable, model.editorAvailable);
+	const maxHelpScrollOffset = Math.max(0, helpLineCount - helpViewportHeight);
+	const parsedLogLines = useMemo(() => buildLogLines(model.logs), [model.logs]);
+	const logLineCount = parsedLogLines.length;
 	const logViewportHeight = isLogOverlayOpen
 		? Math.max(1, rootHeight - 3)
 		: showLogPanel ? Math.max(1, logPaneHeight - 3) : 0;
 	const maxLogScrollOffset = Math.max(0, logLineCount - logViewportHeight);
 	const logScrollPageSize = Math.max(1, Math.floor((logViewportHeight || rootHeight) / 2));
-
 	function moveSelection(nextIndex: number, mode: 'clamp' | 'wrap' = 'clamp'): void {
 		const nextSelectionIndex = mode === 'wrap'
 			? wrapSelectionIndex(nextIndex, visibleRows.length)
@@ -534,11 +552,28 @@ function AppShellContent({
 		if (isHelpOverlayOpen) {
 			if (key.escape || input === '\u001B' || input === 'q' || input === '?') {
 				setIsHelpOverlayOpen(false);
+				return;
+			}
+			if (key.upArrow || input === 'k') {
+				setHelpScrollOffset(current => Math.max(0, current - 1));
+				return;
+			}
+			if (key.downArrow || input === 'j') {
+				setHelpScrollOffset(current => Math.min(maxHelpScrollOffset, current + 1));
+				return;
+			}
+			if (key.pageUp) {
+				setHelpScrollOffset(current => Math.max(0, current - Math.max(1, Math.floor(helpViewportHeight / 2))));
+				return;
+			}
+			if (key.pageDown) {
+				setHelpScrollOffset(current => Math.min(maxHelpScrollOffset, current + Math.max(1, Math.floor(helpViewportHeight / 2))));
 			}
 			return;
 		}
 		if (isLogOverlayOpen) {
 			if (input === '?') {
+				setHelpScrollOffset(0);
 				setIsHelpOverlayOpen(true);
 				return;
 			}
@@ -603,7 +638,7 @@ function AppShellContent({
 				return;
 			}
 			if (key.pageDown) {
-				setSelectionScrollOffset(current => current + selectionScrollPageSize);
+				setSelectionScrollOffset(current => Math.min(maxSelectionScrollOffset, current + selectionScrollPageSize));
 				return;
 			}
 			if (key.pageUp) {
@@ -651,6 +686,7 @@ function AppShellContent({
 			return;
 		}
 		if (input === '?') {
+			setHelpScrollOffset(0);
 			setIsHelpOverlayOpen(true);
 			return;
 		}
@@ -667,7 +703,7 @@ function AppShellContent({
 			return;
 		}
 		if (key.pageDown) {
-			setSelectionScrollOffset(current => current + selectionScrollPageSize);
+			setSelectionScrollOffset(current => Math.min(maxSelectionScrollOffset, current + selectionScrollPageSize));
 			return;
 		}
 		if (key.pageUp) {
@@ -763,6 +799,8 @@ function AppShellContent({
 		logPaneTop,
 		logPaneBottom,
 		maxLogScrollOffset,
+		maxSelectionScrollOffset,
+		maxHelpScrollOffset,
 		worktreePaneRight,
 		selectionPaneLeft,
 		bodyPaneTop,
@@ -783,6 +821,8 @@ function AppShellContent({
 		logPaneTop,
 		logPaneBottom,
 		maxLogScrollOffset,
+		maxSelectionScrollOffset,
+		maxHelpScrollOffset,
 		worktreePaneRight,
 		selectionPaneLeft,
 		bodyPaneTop,
@@ -796,12 +836,12 @@ function AppShellContent({
 	useEffect(() => {
 		const onData = (data: Buffer | string) => {
 			const state = mouseStateRef.current;
-			if (state.isHelpOverlayOpen) {
-				return;
-			}
-
 			const events = parseMouseWheelEvents(typeof data === 'string' ? data : data.toString('utf8'));
 			for (const event of events) {
+				if (state.isHelpOverlayOpen) {
+					setHelpScrollOffset(current => Math.max(0, Math.min(state.maxHelpScrollOffset, current + event.delta * state.mouseWheelLineStep)));
+					continue;
+				}
 				if (state.isLogOverlayOpen) {
 					setLogScrollOffset(current => Math.max(0, Math.min(state.maxLogScrollOffset, current - event.delta * state.mouseWheelLineStep)));
 					continue;
@@ -846,7 +886,7 @@ function AppShellContent({
 						&& event.y >= state.stackedSelectionPaneTop
 						&& event.y <= state.stackedSelectionPaneBottom;
 					if (isStackedSelectionEvent) {
-						setSelectionScrollOffset(current => Math.max(0, current + event.delta * state.mouseWheelLineStep));
+						setSelectionScrollOffset(current => Math.max(0, Math.min(state.maxSelectionScrollOffset, current + event.delta * state.mouseWheelLineStep)));
 					}
 					continue;
 				}
@@ -864,10 +904,9 @@ function AppShellContent({
 					&& event.x !== undefined
 					&& event.x >= state.selectionPaneLeft;
 				if (isSelectionPaneEvent) {
-					setSelectionScrollOffset(current => Math.max(0, current + event.delta * state.mouseWheelLineStep));
+					setSelectionScrollOffset(current => Math.max(0, Math.min(state.maxSelectionScrollOffset, current + event.delta * state.mouseWheelLineStep)));
 					continue;
 				}
-
 				const isWorktreePaneEvent = event.x === undefined
 					|| state.worktreePaneRight === undefined
 					|| event.x <= state.worktreePaneRight;
@@ -914,6 +953,18 @@ function AppShellContent({
 		setLogScrollOffset(current => Math.min(current, maxLogScrollOffset));
 	}, [showLogPanel, isLogOverlayOpen, maxLogScrollOffset]);
 
+	useEffect(() => {
+		setSelectionScrollOffset(current => Math.min(current, maxSelectionScrollOffset));
+	}, [maxSelectionScrollOffset]);
+
+	useEffect(() => {
+		if (!isHelpOverlayOpen) {
+			setHelpScrollOffset(0);
+			return;
+		}
+		setHelpScrollOffset(current => Math.min(current, maxHelpScrollOffset));
+	}, [isHelpOverlayOpen, maxHelpScrollOffset]);
+
 	if (isHelpOverlayOpen) {
 		return (
 			<HelpWindow
@@ -921,6 +972,7 @@ function AppShellContent({
 				editorAvailable={model.editorAvailable}
 				width={Math.max(1, rootWidth - 1)}
 				height={rootHeight}
+				scrollOffset={helpScrollOffset}
 			/>
 		);
 	}
@@ -935,13 +987,13 @@ function AppShellContent({
 		return (
 			<FloatingLogWindow
 				logs={model.logs}
+				parsedLines={parsedLogLines}
 				width={Math.max(1, rootWidth - 1)}
 				height={rootHeight}
 				scrollOffset={logScrollOffset}
 			/>
 		);
 	}
-
 	if (minimalLayout) {
 		return (
 			<Box width={rootWidth} height={rootHeight} flexDirection="column">
@@ -999,7 +1051,7 @@ function AppShellContent({
 				/>
 				<ActionPanel selectedRow={selected} activePath={model.activePath} setupAvailable={model.setupAvailable} stacked={stackedLayout} width={stackedLayout ? bodyWidth : actionWidth} height={paneHeight} compactDetails={compactDetailPane} scrollOffset={selectionScrollOffset} />
 			</Box>
-			{showLogPanel ? <LogPanel logs={model.logs} width={bodyWidth} height={logPaneHeight} scrollOffset={logScrollOffset} /> : null}
+			{showLogPanel ? <LogPanel logs={model.logs} parsedLines={parsedLogLines} width={bodyWidth} height={logPaneHeight} scrollOffset={logScrollOffset} /> : null}
 			<ShortcutBar setupAvailable={model.setupAvailable} editorAvailable={model.editorAvailable} confirmationOpen={confirmationOpen} />
 			{safeCompletedAlert ? (
 				<Box position="absolute" top={1} right={2}>
