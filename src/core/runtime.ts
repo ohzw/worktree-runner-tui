@@ -1,4 +1,4 @@
-import {execFile, spawn} from 'node:child_process';
+import {execFile, spawn, type ChildProcess} from 'node:child_process';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {loadToolConfig} from './config-lifecycle.js';
@@ -175,26 +175,32 @@ function sessionCleanupPorts(active: SessionRecord, configuredPorts: number[]): 
 	return [...new Set([...(active.ports ?? [active.port]), ...configuredPorts])];
 }
 async function launchDetachedCommand(command: string[], cwd: string): Promise<void> {
-	const {promise, resolve, reject} = Promise.withResolvers<void>();
-	let settled = false;
-	const child = spawn(command[0]!, command.slice(1), {cwd, detached: true, stdio: 'ignore'});
-	const finalize = (callback: () => void) => {
-		if (settled) {
+	await new Promise<void>((resolve, reject) => {
+		let settled = false;
+		const finalize = (callback: () => void) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			callback();
+		};
+		let child: ChildProcess;
+		try {
+			child = spawn(command[0]!, command.slice(1), {cwd, detached: true, stdio: 'ignore'});
+		} catch (error) {
+			finalize(() => reject(error));
 			return;
 		}
-		settled = true;
-		callback();
-	};
-	child.once('error', error => {
-		finalize(() => reject(error));
-	});
-	child.once('spawn', () => {
-		finalize(() => {
-			child.unref();
-			resolve();
+		child.once('error', error => {
+			finalize(() => reject(error));
+		});
+		child.once('spawn', () => {
+			finalize(() => {
+				child.unref();
+				resolve();
+			});
 		});
 	});
-	await promise;
 }
 
 function getBrowserOpenCommand(url: string): string[] {

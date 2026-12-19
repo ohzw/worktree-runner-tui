@@ -239,4 +239,22 @@ describe('runCommandToLog', () => {
 			logFileBase: 'feat-a.setup',
 		})).rejects.toThrow(/setup command exited with code 7; see .+feat-a\.setup\.log/u);
 	});
+
+	it('rejects cleanly when spawn throws synchronously', async () => {
+		const root = mkdtempSync(path.join(tmpdir(), 'wctui-command-sync-throw-'));
+
+		await expect(runCommandToLog({
+			command: [''],
+			cwd: root,
+			logsDir: path.join(root, 'logs'),
+			logFileBase: 'empty.setup',
+		})).rejects.toThrow();
+
+		await expect(startDetachedCommand({
+			command: [''],
+			cwd: root,
+			logsDir: path.join(root, 'logs'),
+			logFileBase: 'empty',
+		})).rejects.toThrow();
+	});
 });

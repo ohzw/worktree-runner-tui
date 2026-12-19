@@ -1,8 +1,18 @@
 import {render} from 'ink-testing-library';
 import {expect, it, vi} from 'vitest';
 import {App, getModelAfterLogRefresh, getMouseWheelDelta, getShellDimensions, shouldStackPanes, shouldUseCompactLayout, shouldUseMinimalLayout} from './app.js';
-import type {AppActions, AppModel, RowTag} from './core/runtime.js';
+import type {AppActions, AppLogRefresh, AppModel, RowTag} from './core/runtime.js';
 import {APP_RENDER_OPTIONS} from './render-options.js';
+
+function createDeferred<T>(): {promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void} {
+	let resolve!: (value: T) => void;
+	let reject!: (reason?: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return {promise, resolve, reject};
+}
 
 function makeFakeActions(result: AppModel): AppActions {
 	return {
@@ -1249,7 +1259,7 @@ it('ignores stale log refresh liveness after manual full refresh completes', asy
 			{path: '/repo/.worktree/feat-b', shortPath: '.worktree/feat-b', branch: 'feat/b', tags: ['active']},
 		],
 	});
-	const staleLogRefresh = Promise.withResolvers<Awaited<ReturnType<AppActions['refreshLogs']>>>();
+	const staleLogRefresh = createDeferred<AppLogRefresh>();
 	const refreshLogs = vi.fn(() => staleLogRefresh.promise);
 	const refresh = vi.fn(async () => refreshed);
 	const {lastFrame, stdin} = render(
@@ -1284,7 +1294,7 @@ it('keeps invalid enter feedback when stale log refresh liveness resolves', asyn
 		activeBranch: 'develop',
 		status: {kind: 'running', message: 'Active: develop'},
 	});
-	const staleLogRefresh = Promise.withResolvers<Awaited<ReturnType<AppActions['refreshLogs']>>>();
+	const staleLogRefresh = createDeferred<AppLogRefresh>();
 	const refreshLogs = vi.fn(() => staleLogRefresh.promise);
 	const start = vi.fn();
 	const {lastFrame, stdin} = render(<App initialModel={model} actions={{...makeFakeActions(model), refreshLogs, start}} windowSizeOverride={{columns: 120, rows: 30}} />);
@@ -1564,7 +1574,7 @@ it('ignores repeated enter presses while start is already in flight', async () =
 		activePath: null,
 		activeBranch: null,
 	});
-	const deferred = Promise.withResolvers<AppModel>();
+	const deferred = createDeferred<AppModel>();
 	const start = vi.fn(async () => deferred.promise);
 	const {stdin} = render(<App initialModel={model} actions={{...makeFakeActions(model), start}} windowSizeOverride={{columns: 120, rows: 30}} />);
 	stdin.write('\r');
