@@ -10,7 +10,7 @@ export interface StartedCommand {
 	processStartedAt?: string;
 }
 export interface RuntimeStateAdapter {
-	refresh: () => Promise<AppModel>;
+	refresh: (options?: {force?: boolean}) => Promise<AppModel>;
 	readActive: () => Promise<SessionRecord | null>;
 	readLogs: (logPath: string | null) => Promise<AppLogEntry[]>;
 	readWorktreeBranch: (worktreePath: string) => Promise<string>;
@@ -190,5 +190,5 @@ export function createRuntimeStateActions({config, paths, getConfig, getPaths, w
 	const openPullRequest = async (worktreePath: string): Promise<AppModel> => refreshWithStatus(() => adapter.openPullRequest(worktreePath), true);
 	const deleteWorktree = async (worktreePath: string): Promise<AppModel> => refreshWithStatus(() => adapter.deleteWorktree(worktreePath), false);
 
-	return {setup, start, stop, refresh: adapter.refresh, refreshLogs, openEditor, openPullRequest, deleteWorktree};
+	return {setup, start, stop, refresh: () => adapter.refresh({force: true}), refreshLogs, openEditor, openPullRequest, deleteWorktree};
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 import {readSessionRecord, getSessionPaths} from './session-store.js';
 import {parseGitStatusSummary} from './git-metadata.js';
-import {buildActions, toAppRow} from './runtime.js';
+import {buildActions, buildRuntime, toAppRow} from './runtime.js';
 const TEST_GITHUB_OWNER = 'finn-inc';
 const TEST_GITHUB_REPOSITORY = 'reclaim-the-forest';
 const TEST_GITHUB_REMOTE_URL = `https://github.com/${TEST_GITHUB_OWNER}/${TEST_GITHUB_REPOSITORY}.git`;
@@ -371,5 +371,62 @@ describe('toAppRow', () => {
 		expect(row.headSha).toBe('46af3f1c');
 		expect(row.headCommit).toEqual(headCommit);
 		expect(row.shortPath).toBe('.worktree/feat-a');
+	});
+});
+
+describe('buildRuntime caching and self-worktree deletion', () => {
+	it('reuses cached PR metadata across non-forced actions and invalidates on explicit refresh', async () => {
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'wctui-runtime-pr-cache-')));
+		initGitRepo(root);
+		writeRepoConfigAndPackage(root, 'runtime-pr-cache');
+		const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim();
+		const binDir = path.join(root, 'bin');
+		mkdirSync(binDir);
+		const ghCallsPath = path.join(root, 'gh-calls.log');
+		const browserCallsPath = path.join(root, 'browser-calls.log');
+		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
+		writeMockBrowserBinary(path.join(binDir, 'open'), browserCallsPath);
+		const previousPath = process.env.PATH;
+		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
+
+		try {
+			const {initialModel, actions} = await buildRuntime(root);
+			expect(initialModel.rows[0]?.pullRequest?.kind).toBe('found');
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(1);
+
+			await actions.openPullRequest(root);
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(1);
+
+			await actions.refresh();
+			expect(readFileSync(ghCallsPath, 'utf8').trim().split('\n')).toHaveLength(2);
+		} finally {
+			if (previousPath === undefined) {
+				delete process.env.PATH;
+			} else {
+				process.env.PATH = previousPath;
+			}
+		}
+	});
+
+	it('succeeds when deleting the linked worktree from which the runtime was started', async () => {
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'wctui-runtime-self-delete-')));
+		const worktreePath = path.join(root, '.worktrees', 'feat-self');
+		initGitRepo(root);
+		writeFileSync(path.join(root, 'package.json'), '{}');
+		writeFileSync(path.join(root, '.worktree-runner-tui.jsonc'), JSON.stringify({
+			namespace: 'runtime-self-delete',
+			command: ['node', '-e', 'console.log("ready")'],
+			ports: [],
+			requiredFiles: ['package.json'],
+			orphanMatchers: [],
+		}));
+		execFileSync('git', ['worktree', 'add', '-b', 'feat/self', worktreePath], {cwd: root});
+		const realWorktreePath = realpathSync(worktreePath);
+
+		const {actions} = await buildRuntime(realWorktreePath);
+		const result = await actions.deleteWorktree(realWorktreePath);
+
+		expect(result.status).toEqual({kind: 'idle', message: 'deleted feat/self'});
+		expect(existsSync(realWorktreePath)).toBe(false);
 	});
 });

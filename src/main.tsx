@@ -6,7 +6,7 @@ import {ThemeProvider} from '@inkjs/ui';
 import {render} from 'ink';
 import {APP_RENDER_OPTIONS} from './render-options.js';
 import {App, RESIZE_DEBOUNCE_MS} from './app.js';
-import {buildActions, buildInitialModel} from './core/runtime.js';
+import {buildRuntime} from './core/runtime.js';
 import {debounceResizeListeners} from './core/debounced-resize.js';
 import {appTheme} from './ui-theme.js';
 
@@ -77,7 +77,7 @@ if (subcommand !== undefined) {
 let restoreStdoutResize = () => {};
 
 try {
-	const [initialModel, actions] = await Promise.all([buildInitialModel(cwd), buildActions(cwd)]);
+	const {initialModel, actions} = await buildRuntime(cwd);
 	const createApp = () => (
 		<ThemeProvider theme={appTheme}>
 			<App initialModel={initialModel} actions={actions} />
