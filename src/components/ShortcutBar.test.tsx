@@ -78,4 +78,14 @@ describe('ShortcutBar', () => {
 
 		expect(whiteText).not.toContain('e');
 	});
+
+	it('shows filter-specific hints while filter input is open', () => {
+		const tree = ShortcutBar({setupAvailable: true, editorAvailable: true, confirmationOpen: false, filterOpen: true});
+		const text = textContent(tree);
+
+		expect(text).toContain('↑↓');
+		expect(text).toContain('Backspace');
+		expect(text).toContain('Clear filter');
+		expect(text).not.toContain('Delete');
+	});
 });

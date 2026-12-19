@@ -1052,7 +1052,7 @@ function AppShellContent({
 				<ActionPanel selectedRow={selected} activePath={model.activePath} setupAvailable={model.setupAvailable} stacked={stackedLayout} width={stackedLayout ? bodyWidth : actionWidth} height={paneHeight} compactDetails={compactDetailPane} scrollOffset={selectionScrollOffset} />
 			</Box>
 			{showLogPanel ? <LogPanel logs={model.logs} parsedLines={parsedLogLines} width={bodyWidth} height={logPaneHeight} scrollOffset={logScrollOffset} /> : null}
-			<ShortcutBar setupAvailable={model.setupAvailable} editorAvailable={model.editorAvailable} confirmationOpen={confirmationOpen} />
+			<ShortcutBar setupAvailable={model.setupAvailable} editorAvailable={model.editorAvailable} confirmationOpen={confirmationOpen} filterOpen={isFilterInputOpen} />
 			{safeCompletedAlert ? (
 				<Box position="absolute" top={1} right={2}>
 					<Alert variant="success">{safeCompletedAlert}</Alert>
