@@ -1658,3 +1658,20 @@ it('refuses to arm deletion for the main worktree', async () => {
 	expect(deleteWorktree).not.toHaveBeenCalled();
 });
 
+it('ignores SGR mouse sequences while filter input is open', async () => {
+	const model = createModel();
+	const {lastFrame, stdin} = render(
+		<App initialModel={model} actions={makeFakeActions(model)} windowSizeOverride={{columns: 120, rows: 30}} />,
+	);
+
+	stdin.write('/');
+	await waitForInput();
+	stdin.write('feat');
+	await waitForInput();
+	stdin.write('\u001B[<65;10;10M');
+	await waitForInput();
+
+	expect(lastFrame()).toContain('Worktrees /feat█');
+	expect(lastFrame()).not.toContain('65;10;10M');
+});
+

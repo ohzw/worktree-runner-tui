@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';
 import {expect, it, vi} from 'vitest';
-import {debounceResizeListeners} from './debounced-resize.js';
+import {debounceResizeListeners, isResizeSourceDebounced} from './debounced-resize.js';
 
 it('debounces resize listeners registered through a patched event source', () => {
 	vi.useFakeTimers();
@@ -37,6 +37,33 @@ it('restores direct resize delivery when cleanup runs', () => {
 		source.emit('resize');
 
 		expect(resizeListener).toHaveBeenCalledTimes(1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('also debounces addListener/removeListener and tracks debounced state', () => {
+	vi.useFakeTimers();
+	try {
+		const source = new EventEmitter();
+		expect(isResizeSourceDebounced(source)).toBe(false);
+		const restore = debounceResizeListeners(source, 100);
+		expect(isResizeSourceDebounced(source)).toBe(true);
+
+		const resizeListener = vi.fn();
+		source.addListener('resize', resizeListener);
+		source.emit('resize');
+		source.emit('resize');
+		vi.advanceTimersByTime(100);
+		expect(resizeListener).toHaveBeenCalledTimes(1);
+
+		source.removeListener('resize', resizeListener);
+		source.emit('resize');
+		vi.advanceTimersByTime(100);
+		expect(resizeListener).toHaveBeenCalledTimes(1);
+
+		restore();
+		expect(isResizeSourceDebounced(source)).toBe(false);
 	} finally {
 		vi.useRealTimers();
 	}

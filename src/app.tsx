@@ -9,6 +9,7 @@ import {FloatingLogWindow} from './components/FloatingLogWindow.js';
 import {LogPanel, buildLogLines} from './components/LogPanel.js';
 import {WorktreeList} from './components/WorktreeList.js';
 import type {AppActions, AppLogEntry, AppLogRefresh, AppModel, AppRow, AppStatus, RowTag} from './core/runtime.js';
+import {isResizeSourceDebounced} from './core/debounced-resize.js';
 import {clampSelectionIndex, decideEnterInteraction, decideSetupInteraction, getNextSelectedPath, getSelectedIndex, shouldApplyAsyncResult, wrapSelectionIndex} from './core/tui-interaction.js';
 import {sanitizeInlineText} from './core/worktree-projection.js';
 
@@ -55,10 +56,17 @@ function parseMouseWheelEvents(input: string): MouseWheelEvent[] {
 	return events;
 }
 
+const SGR_MOUSE_SEQUENCE_PATTERN = /\u001B?\[<\d+;\d+;\d+[mM]/g;
+
+function sanitizeFilterInputChunk(input: string): string {
+	return input
+		.replace(SGR_MOUSE_SEQUENCE_PATTERN, '')
+		.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+}
+
 export function getMouseWheelDelta(input: string): number {
 	return parseMouseWheelEvents(input).reduce((sum, event) => sum + event.delta, 0);
 }
-
 
 export function getShellDimensions(columns: number, rows: number): ShellDimensions {
 	const rootWidth = Math.max(columns, 1);
@@ -201,10 +209,14 @@ function readWindowSize(stdout: {columns?: number; rows?: number}): AppWindowSiz
 	};
 }
 
-function useDebouncedWindowSize(windowSizeOverride: AppWindowSize | undefined, debounceMs: number): AppWindowSize {
+function useDebouncedWindowSize(windowSizeOverride: AppWindowSize | undefined, explicitDebounceMs: number | undefined): AppWindowSize {
 	const {stdout} = useStdout();
 	const resizeTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
 	const [stableWindowSize, setStableWindowSize] = useState(() => windowSizeOverride ?? readWindowSize(stdout));
+	const stableWindowSizeRef = useRef(stableWindowSize);
+	stableWindowSizeRef.current = stableWindowSize;
+	const overrideDebounceMs = explicitDebounceMs ?? RESIZE_DEBOUNCE_MS;
+	const liveDebounceMs = explicitDebounceMs ?? (isResizeSourceDebounced(stdout) ? 0 : RESIZE_DEBOUNCE_MS);
 
 	useEffect(() => {
 		return () => {
@@ -217,15 +229,23 @@ function useDebouncedWindowSize(windowSizeOverride: AppWindowSize | undefined, d
 			return;
 		}
 		clearTimeout(resizeTimerRef.current);
-		if (stableWindowSize.columns === windowSizeOverride.columns && stableWindowSize.rows === windowSizeOverride.rows) {
+		if (
+			stableWindowSizeRef.current.columns === windowSizeOverride.columns
+			&& stableWindowSizeRef.current.rows === windowSizeOverride.rows
+		) {
+			return;
+		}
+
+		if (overrideDebounceMs <= 0) {
+			setStableWindowSize({columns: windowSizeOverride.columns, rows: windowSizeOverride.rows});
 			return;
 		}
 
 		resizeTimerRef.current = setTimeout(() => {
 			resizeTimerRef.current = undefined;
 			setStableWindowSize({columns: windowSizeOverride.columns, rows: windowSizeOverride.rows});
-		}, debounceMs);
-	}, [windowSizeOverride?.columns, windowSizeOverride?.rows, debounceMs, stableWindowSize.columns, stableWindowSize.rows]);
+		}, overrideDebounceMs);
+	}, [windowSizeOverride?.columns, windowSizeOverride?.rows, overrideDebounceMs]);
 
 	useEffect(() => {
 		if (windowSizeOverride !== undefined) {
@@ -235,14 +255,22 @@ function useDebouncedWindowSize(windowSizeOverride: AppWindowSize | undefined, d
 		const scheduleResize = () => {
 			const nextWindowSize = readWindowSize(stdout);
 			clearTimeout(resizeTimerRef.current);
-			if (stableWindowSize.columns === nextWindowSize.columns && stableWindowSize.rows === nextWindowSize.rows) {
+			if (
+				stableWindowSizeRef.current.columns === nextWindowSize.columns
+				&& stableWindowSizeRef.current.rows === nextWindowSize.rows
+			) {
+				return;
+			}
+
+			if (liveDebounceMs <= 0) {
+				setStableWindowSize(nextWindowSize);
 				return;
 			}
 
 			resizeTimerRef.current = setTimeout(() => {
 				resizeTimerRef.current = undefined;
 				setStableWindowSize(nextWindowSize);
-			}, debounceMs);
+			}, liveDebounceMs);
 		};
 
 		scheduleResize();
@@ -250,7 +278,7 @@ function useDebouncedWindowSize(windowSizeOverride: AppWindowSize | undefined, d
 		return () => {
 			stdout.off('resize', scheduleResize);
 		};
-	}, [stdout, windowSizeOverride, debounceMs, stableWindowSize.columns, stableWindowSize.rows]);
+	}, [stdout, windowSizeOverride, liveDebounceMs]);
 
 	return stableWindowSize;
 }
@@ -271,7 +299,7 @@ export function App({
 	windowSizeOverride?: AppWindowSize;
 	resizeDebounceMs?: number;
 }) {
-	const stableWindowSize = useDebouncedWindowSize(windowSizeOverride, resizeDebounceMs ?? RESIZE_DEBOUNCE_MS);
+	const stableWindowSize = useDebouncedWindowSize(windowSizeOverride, resizeDebounceMs);
 
 	return <MemoizedAppShell initialModel={initialModel} actions={actions} windowSize={stableWindowSize} />;
 }
@@ -591,7 +619,10 @@ function AppShellContent({
 				return;
 			}
 			if (input && !key.ctrl && !key.meta) {
-				setFilterQuery(current => current + input);
+				const cleanChunk = sanitizeFilterInputChunk(input);
+				if (cleanChunk.length > 0) {
+					setFilterQuery(current => current + cleanChunk);
+				}
 			}
 			return;
 		}
@@ -721,83 +752,125 @@ function AppShellContent({
 	const logPaneTop = showLogPanel ? rootHeight - SHORTCUT_BAR_HEIGHT - logPaneHeight + 1 : undefined;
 	const logPaneBottom = showLogPanel ? rootHeight - SHORTCUT_BAR_HEIGHT : undefined;
 
+	const mouseStateRef = useRef({
+		isHelpOverlayOpen,
+		isLogOverlayOpen,
+		showLogPanel,
+		stackedLayout,
+		listPaneViewportHeight,
+		mouseWheelLineStep,
+		visibleRowCount: visibleRows.length,
+		logPaneTop,
+		logPaneBottom,
+		maxLogScrollOffset,
+		worktreePaneRight,
+		selectionPaneLeft,
+		bodyPaneTop,
+		bodyPaneBottom,
+		stackedWorktreePaneTop,
+		stackedWorktreePaneBottom,
+		stackedSelectionPaneTop,
+		stackedSelectionPaneBottom,
+	});
+	mouseStateRef.current = {
+		isHelpOverlayOpen,
+		isLogOverlayOpen,
+		showLogPanel,
+		stackedLayout,
+		listPaneViewportHeight,
+		mouseWheelLineStep,
+		visibleRowCount: visibleRows.length,
+		logPaneTop,
+		logPaneBottom,
+		maxLogScrollOffset,
+		worktreePaneRight,
+		selectionPaneLeft,
+		bodyPaneTop,
+		bodyPaneBottom,
+		stackedWorktreePaneTop,
+		stackedWorktreePaneBottom,
+		stackedSelectionPaneTop,
+		stackedSelectionPaneBottom,
+	};
+
 	useEffect(() => {
 		const onData = (data: Buffer | string) => {
-			if (isHelpOverlayOpen) {
+			const state = mouseStateRef.current;
+			if (state.isHelpOverlayOpen) {
 				return;
 			}
 
 			const events = parseMouseWheelEvents(typeof data === 'string' ? data : data.toString('utf8'));
 			for (const event of events) {
-				if (isLogOverlayOpen) {
-					setLogScrollOffset(current => Math.max(0, Math.min(maxLogScrollOffset, current - event.delta * mouseWheelLineStep)));
+				if (state.isLogOverlayOpen) {
+					setLogScrollOffset(current => Math.max(0, Math.min(state.maxLogScrollOffset, current - event.delta * state.mouseWheelLineStep)));
 					continue;
 				}
 
-				const isLogPaneEvent = !isLogOverlayOpen
-					&& showLogPanel
+				const isLogPaneEvent = !state.isLogOverlayOpen
+					&& state.showLogPanel
 					&& event.y !== undefined
-					&& logPaneTop !== undefined
-					&& logPaneBottom !== undefined
-					&& event.y >= logPaneTop
-					&& event.y <= logPaneBottom;
+					&& state.logPaneTop !== undefined
+					&& state.logPaneBottom !== undefined
+					&& event.y >= state.logPaneTop
+					&& event.y <= state.logPaneBottom;
 				if (isLogPaneEvent) {
-					setLogScrollOffset(current => Math.max(0, Math.min(maxLogScrollOffset, current - event.delta * mouseWheelLineStep)));
+					setLogScrollOffset(current => Math.max(0, Math.min(state.maxLogScrollOffset, current - event.delta * state.mouseWheelLineStep)));
 					continue;
 				}
 
 				const scrollWorktrees = () => {
 					setWorktreeScrollOffset(current => {
-						if (listPaneViewportHeight === undefined) {
+						if (state.listPaneViewportHeight === undefined) {
 							return 0;
 						}
-						const max = Math.max(0, visibleRows.length - listPaneViewportHeight);
-						return Math.max(0, Math.min(max, current + event.delta * mouseWheelLineStep));
+						const max = Math.max(0, state.visibleRowCount - state.listPaneViewportHeight);
+						return Math.max(0, Math.min(max, current + event.delta * state.mouseWheelLineStep));
 					});
 				};
 
-				if (stackedLayout) {
-					const isStackedWorktreeEvent = stackedWorktreePaneTop !== undefined
-						&& stackedWorktreePaneBottom !== undefined
+				if (state.stackedLayout) {
+					const isStackedWorktreeEvent = state.stackedWorktreePaneTop !== undefined
+						&& state.stackedWorktreePaneBottom !== undefined
 						&& event.y !== undefined
-						&& event.y >= stackedWorktreePaneTop
-						&& event.y <= stackedWorktreePaneBottom;
+						&& event.y >= state.stackedWorktreePaneTop
+						&& event.y <= state.stackedWorktreePaneBottom;
 					if (isStackedWorktreeEvent) {
 						scrollWorktrees();
 						continue;
 					}
 
-					const isStackedSelectionEvent = stackedSelectionPaneTop !== undefined
-						&& stackedSelectionPaneBottom !== undefined
+					const isStackedSelectionEvent = state.stackedSelectionPaneTop !== undefined
+						&& state.stackedSelectionPaneBottom !== undefined
 						&& event.y !== undefined
-						&& event.y >= stackedSelectionPaneTop
-						&& event.y <= stackedSelectionPaneBottom;
+						&& event.y >= state.stackedSelectionPaneTop
+						&& event.y <= state.stackedSelectionPaneBottom;
 					if (isStackedSelectionEvent) {
-						setSelectionScrollOffset(current => Math.max(0, current + event.delta * mouseWheelLineStep));
+						setSelectionScrollOffset(current => Math.max(0, current + event.delta * state.mouseWheelLineStep));
 					}
 					continue;
 				}
 
-				const isBodyPaneEvent = bodyPaneTop !== undefined
-					&& bodyPaneBottom !== undefined
+				const isBodyPaneEvent = state.bodyPaneTop !== undefined
+					&& state.bodyPaneBottom !== undefined
 					&& event.y !== undefined
-					&& event.y >= bodyPaneTop
-					&& event.y <= bodyPaneBottom;
+					&& event.y >= state.bodyPaneTop
+					&& event.y <= state.bodyPaneBottom;
 				if (!isBodyPaneEvent) {
 					continue;
 				}
 
-				const isSelectionPaneEvent = selectionPaneLeft !== undefined
+				const isSelectionPaneEvent = state.selectionPaneLeft !== undefined
 					&& event.x !== undefined
-					&& event.x >= selectionPaneLeft;
+					&& event.x >= state.selectionPaneLeft;
 				if (isSelectionPaneEvent) {
-					setSelectionScrollOffset(current => Math.max(0, current + event.delta * mouseWheelLineStep));
+					setSelectionScrollOffset(current => Math.max(0, current + event.delta * state.mouseWheelLineStep));
 					continue;
 				}
 
 				const isWorktreePaneEvent = event.x === undefined
-					|| worktreePaneRight === undefined
-					|| event.x <= worktreePaneRight;
+					|| state.worktreePaneRight === undefined
+					|| event.x <= state.worktreePaneRight;
 				if (isWorktreePaneEvent) {
 					scrollWorktrees();
 				}
@@ -814,7 +887,7 @@ function AppShellContent({
 				stdout.write(DISABLE_MOUSE_TRACKING);
 			}
 		};
-	}, [stdin, stdout, listWidth, stackedLayout, listPaneViewportHeight, mouseWheelLineStep, visibleRows.length, showLogPanel, logPaneTop, logPaneBottom, maxLogScrollOffset, worktreePaneRight, selectionPaneLeft, bodyPaneTop, bodyPaneBottom, stackedWorktreePaneTop, stackedWorktreePaneBottom, stackedSelectionPaneTop, stackedSelectionPaneBottom, isLogOverlayOpen, isHelpOverlayOpen]);
+	}, [stdin, stdout]);
 
 	useEffect(() => {
 		if (listPaneViewportHeight === undefined) {
