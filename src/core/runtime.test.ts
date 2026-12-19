@@ -40,11 +40,14 @@ exit 2
 	chmodSync(ghPath, 0o755);
 }
 
-function writeMockBrowserBinary(browserPath: string, callsPath: string): void {
-	writeFileSync(browserPath, `#!/bin/sh
+function writeMockBrowserBinaries(binDir: string, callsPath: string): void {
+	for (const binaryName of ['open', 'xdg-open']) {
+		const browserPath = path.join(binDir, binaryName);
+		writeFileSync(browserPath, `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(callsPath)}
 `);
-	chmodSync(browserPath, 0o755);
+		chmodSync(browserPath, 0o755);
+	}
 }
 
 function commitTrackedFiles(root: string, ...files: string[]): void {
@@ -241,7 +244,7 @@ describe('buildActions worktree actions', () => {
 		const ghCallsPath = path.join(root, 'gh-calls.log');
 		const browserCallsPath = path.join(root, 'browser-calls.log');
 		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
-		writeMockBrowserBinary(path.join(binDir, 'open'), browserCallsPath);
+		writeMockBrowserBinaries(binDir, browserCallsPath);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
 
@@ -385,7 +388,7 @@ describe('buildRuntime caching and self-worktree deletion', () => {
 		const ghCallsPath = path.join(root, 'gh-calls.log');
 		const browserCallsPath = path.join(root, 'browser-calls.log');
 		writeMockGhBinary(path.join(binDir, 'gh'), ghCallsPath, buildGhPullRequestArgs(branch));
-		writeMockBrowserBinary(path.join(binDir, 'open'), browserCallsPath);
+		writeMockBrowserBinaries(binDir, browserCallsPath);
 		const previousPath = process.env.PATH;
 		process.env.PATH = `${binDir}${path.delimiter}${previousPath ?? ''}`;
 

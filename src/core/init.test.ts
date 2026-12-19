@@ -67,14 +67,14 @@ describe('runInit', () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'wtr-init-existing-'));
 		const configPath = path.join(root, CONFIG_FILE_NAME);
 		writeFileSync(configPath, '{}');
-		expect(runInit({workspaceRoot: root, force: false})).rejects.toThrow(`Config file already exists: ${configPath}`);
+		await expect(runInit({workspaceRoot: root, force: false})).rejects.toThrow(`Config file already exists: ${configPath}`);
 	});
 
 	it('refuses to overwrite a legacy config without --force', async () => {
 		const root = mkdtempSync(path.join(tmpdir(), 'wtr-init-existing-legacy-'));
 		const configPath = path.join(root, LEGACY_CONFIG_FILE_NAME);
 		writeFileSync(configPath, '{}');
-		expect(runInit({workspaceRoot: root, force: false})).rejects.toThrow(`Config file already exists: ${configPath}`);
+		await expect(runInit({workspaceRoot: root, force: false})).rejects.toThrow(`Config file already exists: ${configPath}`);
 	});
 
 	it('overwrites an existing config when force is set', async () => {
